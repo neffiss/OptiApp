@@ -23,7 +23,7 @@ OptiApp is not made or supported by the OptiScaler team. Please report OptiApp p
 
 ## Install and uninstall
 
-Windows 11, 64-bit. Windows 10 is untested.
+**Only tested on Windows 11 (64-bit).**
 
 Download `OptiApp.exe` from the [Releases page](https://github.com/neffiss/OptiApp/releases/latest) and run it. There is no installer. The app is not signed yet, so Windows may show a "Windows protected your PC" warning.
 

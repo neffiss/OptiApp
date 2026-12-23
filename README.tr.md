@@ -22,7 +22,7 @@ OptiApp'i OptiScaler ekibi yapmıyor ve desteklemiyor. OptiApp sorunlarını onl
 
 ## Kurulum ve kaldırma
 
-Windows 11, 64 bit. Windows 10'da denenmedi.
+**Yalnızca Windows 11'de (64 bit) test edildi.**
 
 [Releases sayfasından](https://github.com/neffiss/OptiApp/releases/latest) `OptiApp.exe` dosyasını indirip çalıştır. Uygulama henüz imzalı değil, bu yüzden Windows "Windows bilgisayarınızı korudu" uyarısı gösterebilir.
 

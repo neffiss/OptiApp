@@ -1,0 +1,21 @@
+name: Release notes
+
+on:
+  push:
+    branches: [main]
+    paths: [RELEASE_NOTES.md]
+
+permissions:
+  contents: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Update the notes if this version is already released
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="v$(grep -oP 'AssemblyInformationalVersion\("\K[^"]+' App.cs)"
+          if gh release view "$tag" >/dev/null; then gh release edit "$tag" --notes-file RELEASE_NOTES.md; fi
