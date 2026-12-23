@@ -1,8 +1,8 @@
-# OptiApp: OptiScaler installer and manager for Windows
+# OptiApp: OptiScaler installer and manager for Windows and Linux
 
 [Türkçe](README.tr.md)
 
-OptiApp is an unofficial Windows manager for [OptiScaler](https://github.com/optiscaler/OptiScaler). It installs, updates and removes OptiScaler in your games, so you don't have to copy files by hand. OptiScaler lets a game with DLSS, FSR or XeSS use another upscaler, for example FSR 4 or XeSS instead of DLSS on AMD and Intel graphics cards, and can add frame generation (FG).
+OptiApp is an unofficial Windows and Linux manager for [OptiScaler](https://github.com/optiscaler/OptiScaler). It installs, updates and removes OptiScaler in your games, so you don't have to copy files by hand. OptiScaler lets a game with DLSS, FSR or XeSS use another upscaler, for example FSR 4 or XeSS instead of DLSS on AMD and Intel graphics cards, and can add frame generation (FG).
 
 I love using OptiScaler, but installing it by hand in every game is a chore, so I designed this small app. It does not change OptiScaler in any way: it downloads the official files and puts them in your game's folder, so you get the same performance as with a manual install. AI was used to make this app.
 
@@ -20,7 +20,7 @@ OptiApp is not made or supported by the OptiScaler team. Please report OptiApp p
 
 ## What it does
 
-- Finds your Steam, Epic, GOG, Xbox, EA, Ubisoft and Battle.net games. You can add other games by choosing their `.exe` file.
+- Finds your Steam, Epic, GOG, Xbox, EA, Ubisoft and Battle.net games. On Linux it finds Steam games, and Epic and GOG games installed with Heroic. You can add other games by choosing their `.exe` file.
 - Shows whether a game ships DLSS, FSR, XeSS or frame generation files.
 - Warns you when a game uses an anti-cheat.
 - Downloads the latest stable OptiScaler from its official GitHub releases and checks its SHA-256 hash.
@@ -32,7 +32,7 @@ OptiApp is not made or supported by the OptiScaler team. Please report OptiApp p
 - Starts your games, also from the icon next to the clock. You can search and filter your games, mark favorites and hide games.
 - Works in English and Turkish.
 
-It also helps with things that have nothing to do with OptiScaler:
+It also helps with things that have nothing to do with OptiScaler (some of them [only on Windows](#linux)):
 
 - **Crashes:** when you select a game, and when it closes, it looks for crash reports of the last 30 days and explains the likely cause. It reads Windows' records and the reports of Unreal and Unity games. The causes are estimates.
 - **DLSS, FSR and XeSS files:** updates a game's own files to the newest official version, and restores the originals.
@@ -45,11 +45,21 @@ It also helps with things that have nothing to do with OptiScaler:
 
 ## Install and uninstall
 
-**Only tested on Windows 11 (64-bit).**
-
-Download `OptiApp.exe` from the [Releases page](https://github.com/neffiss/OptiApp/releases/latest) and run it. There is no installer. The app is not signed yet, so Windows may show a "Windows protected your PC" warning.
+**Windows:** only tested on Windows 11 (64-bit). Download `OptiApp.exe` from the [Releases page](https://github.com/neffiss/OptiApp/releases/latest) and run it. There is no installer. The app is not signed yet, so Windows may show a "Windows protected your PC" warning.
 
 To uninstall, first use **Remove** on the OptiScaler tab of each game where you installed OptiScaler. If you updated DLSS, FSR or XeSS files, restore them first too. Then delete `OptiApp.exe` and the folder `%LOCALAPPDATA%\OptiApp`. Your save backups stay in `Documents\OptiApp Saves` until you delete them.
+
+### Linux
+
+**Linux support is new.** It was only tested on a virtual Ubuntu 22.04 screen with a made-up Steam game, not with a real game yet. Please [report](https://github.com/neffiss/OptiApp/issues) what works and what doesn't.
+
+Download `OptiApp-linux-x64.tar.gz` from the [Releases page](https://github.com/neffiss/OptiApp/releases/latest), extract it and run `OptiApp`. It needs a 64-bit PC with OpenSSL 3 and libxkbcommon, which current desktop distributions include.
+
+Proton loads its own files unless it is told otherwise. After installing OptiScaler, the app shows a line such as `WINEDLLOVERRIDES=dxgi=n,b %command%` with a button that copies it. In Steam, paste it into the game's **Properties > Launch Options**. In Heroic, add it as an environment variable in the game's settings.
+
+These parts only exist on Windows: updating DLSS, FSR and XeSS files, the FPS test, power plan, HDR, refresh rate, the choice of the graphics card, Windows' crash records, and most of the PC check.
+
+The app keeps its data in `~/.local/share/OptiApp`.
 
 ## Changes it makes to your PC
 
@@ -65,10 +75,16 @@ The FPS test needs administrator permission, because Windows allows PresentMon t
 
 ## Build
 
-OptiApp is written in [Rust](https://rustup.rs), which is all you need to install. The script runs the tests first.
+OptiApp is written in [Rust](https://rustup.rs) and its window is drawn with [Rune](https://github.com/anomalyco/rune). On Windows, Rust is all you need to install. The script runs the tests first.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\build.ps1
+```
+
+On Linux you also need a C compiler, `pkg-config` and the OpenSSL development files:
+
+```bash
+cargo test --locked && cargo build --release --locked
 ```
 
 ## Privacy policy

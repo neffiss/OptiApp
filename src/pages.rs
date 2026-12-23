@@ -399,14 +399,15 @@ impl App {
         };
         let play = t("Oyunu başlat");
         let (first, second) = match install {
-            Some(label) if supported || game.installed.is_some() => (self.primary(&icon::DOWNLOAD, &label, Action::Install), Some(self.button(&icon::PLAY, play, Action::Play))),
-            other => (self.primary(&icon::PLAY, play, Action::Play), other.map(|label| self.button(&icon::DOWNLOAD, &label, Action::Install))),
+            Some(label) if supported || game.installed.is_some() => (self.primary(&icon::DOWNLOAD, &label, Action::Install).key("install"), Some(self.button(&icon::PLAY, play, Action::Play).key("play"))),
+            other => (self.primary(&icon::PLAY, play, Action::Play).key("play"), other.map(|label| self.button(&icon::DOWNLOAD, &label, Action::Install).key("install"))),
         };
         let favorite = self.favorites.contains(&core::lower(&game.exe));
         let (star, star_name) = if favorite { (&icon::STAR_FULL, t("Favorilerden çıkar")) } else { (&icon::STAR, t("Favorilere ekle")) };
         let (eye, eye_name) = if self.is_hidden(game) { (&icon::VIEW, t("Gizlemeyi kaldır")) } else { (&icon::HIDE, t("Gizle")) };
-        let small = [(star, star_name, Action::Favorite), (eye, eye_name, Action::Hide), (&icon::FOLDER, t("Klasörü aç"), Action::OpenFolder)];
-        buttons([Some(first), second].into_iter().chain(small.map(|(icon, name, action)| Some(self.icon_button(icon, name, action)))))
+        let small = [("star", star, star_name, Action::Favorite), ("hide", eye, eye_name, Action::Hide), ("folder", &icon::FOLDER, t("Klasörü aç"), Action::OpenFolder)];
+        // With keys the keyboard's place does not move to another button when one appears or goes.
+        buttons([Some(first), second].into_iter().chain(small.map(|(key, icon, name, action)| Some(self.icon_button(icon, name, action).key(key)))))
     }
 
     /// Store, size and when it was last played.

@@ -1,26 +1,18 @@
 I love using OptiScaler, but installing it by hand in every game is a chore. So I designed a small app that does it for you.
 
-![Your games as a wall of covers](https://raw.githubusercontent.com/neffiss/OptiApp/v1.2.0/docs/en/library.png)
+![Your games as a wall of covers](https://raw.githubusercontent.com/neffiss/OptiApp/v1.3.0/docs/en/library.png)
 
-![The page of one game](https://raw.githubusercontent.com/neffiss/OptiApp/v1.2.0/docs/en/game.png)
+![The page of one game](https://raw.githubusercontent.com/neffiss/OptiApp/v1.3.0/docs/en/game.png)
 
-![OptiScaler presets and settings of a game](https://raw.githubusercontent.com/neffiss/OptiApp/v1.2.0/docs/en/settings.png)
+![OptiScaler presets and settings of a game](https://raw.githubusercontent.com/neffiss/OptiApp/v1.3.0/docs/en/settings.png)
 
-![Crash analysis](https://raw.githubusercontent.com/neffiss/OptiApp/v1.2.0/docs/en/crash.png)
+![Crash analysis](https://raw.githubusercontent.com/neffiss/OptiApp/v1.3.0/docs/en/crash.png)
 
 "Demo Game" in the pictures is a small test program.
 
-**New in 1.2**
-- **New look:** your games as a wall of covers with filters and search, and a clear page for each game. It uses less memory than before while you browse.
-- **Automatic crash analysis:** when a game closes with a crash, the app finds the report and explains the likely cause.
-- **DLSS, FSR and XeSS files:** update a game's own files to the newest official version, or restore the originals.
-- **FPS test:** average FPS and 1% low, compared with your earlier results.
-- **Per-game profile:** high performance power plan, HDR, refresh rate and graphics card.
-- **Saves:** back up and restore saved games.
-- **PC check** with shader cache cleaning.
-- Presets, a code to share your settings, favorites, hidden games, an icon next to the clock and a notice when a new OptiApp is out.
-- Finds Xbox, EA, Ubisoft and Battle.net games too, and shows each game's size and when you last played it.
-- Warns you before installing when another mod already uses a load name.
+**New in 1.3**
+- **Linux support (new, please report problems):** finds your Steam games, and Epic and GOG games installed with Heroic. After installing OptiScaler it shows the launch option that Proton needs, with a button to copy it.
+- **New look, drawn with [Rune](https://github.com/anomalyco/rune):** your last played game with its artwork on top, pages in the colour of each game's cover, and smooth transitions. It uses less memory than 1.2.
 
 - OptiApp uses [OptiScaler](https://github.com/optiscaler/OptiScaler) and does not change it. It downloads the official files and puts them in your game's folder, so you get the same performance as with a manual install.
 - AI was used to make this app.
@@ -39,13 +31,14 @@ I love using OptiScaler, but installing it by hand in every game is a chore. So 
 - Checks that the OptiScaler download is the official, unmodified file.
 - Works in English and Turkish. No installer, ads or telemetry.
 
-**How to use:** download `OptiApp.exe`, run it, choose your game and press **Install OptiScaler**. In the game, turn on DLSS, FSR or XeSS and press the menu key shown in the app.
+**How to use:** on Windows, download and run `OptiApp.exe`. On Linux, download and extract `OptiApp-linux-x64.tar.gz` and run `OptiApp`. Choose your game and press **Install OptiScaler**. In the game, turn on DLSS, FSR or XeSS and press the menu key shown in the app.
 
 **Before you start**
 - Do not use it in online games. Anti-cheat software may ban your account.
 - The app is not signed yet, so Windows may show a "Windows protected your PC" warning. It is built by GitHub from the source code in this repository.
-- **Only tested on Windows 11 (64-bit).**
-- Version 1.0 was tested with the Black Myth: Wukong Benchmark Tool on an RTX 3080. The features added in 1.1 and 1.2 were tested with small test programs, not with real games yet. EA, Ubisoft and Battle.net support has not been tried with an installed game.
+- **On Windows, only tested on Windows 11 (64-bit).**
+- **On Linux, only tested on a virtual Ubuntu 22.04 screen with a made-up game,** not with a real game yet. Updating DLSS files, the FPS test, power plan, HDR, refresh rate and graphics card choice only exist on Windows.
+- Version 1.0 was tested with the Black Myth: Wukong Benchmark Tool on an RTX 3080. The features added since then were tested with small test programs, not with real games yet. EA, Ubisoft and Battle.net support has not been tried with an installed game.
 
 ---
 
@@ -53,27 +46,19 @@ I love using OptiScaler, but installing it by hand in every game is a chore. So 
 
 OptiScaler'ı severek kullanıyorum ama her oyuna elle kurmak çok uğraştırıcı. Ben de bunu senin yerine yapan küçük bir uygulama tasarladım.
 
-![Oyunların kapaklarıyla listesi](https://raw.githubusercontent.com/neffiss/OptiApp/v1.2.0/docs/tr/library.png)
+![Oyunların kapaklarıyla listesi](https://raw.githubusercontent.com/neffiss/OptiApp/v1.3.0/docs/tr/library.png)
 
-![Bir oyunun sayfası](https://raw.githubusercontent.com/neffiss/OptiApp/v1.2.0/docs/tr/game.png)
+![Bir oyunun sayfası](https://raw.githubusercontent.com/neffiss/OptiApp/v1.3.0/docs/tr/game.png)
 
-![Bir oyunun OptiScaler ayarları](https://raw.githubusercontent.com/neffiss/OptiApp/v1.2.0/docs/tr/settings.png)
+![Bir oyunun OptiScaler ayarları](https://raw.githubusercontent.com/neffiss/OptiApp/v1.3.0/docs/tr/settings.png)
 
-![Çökme analizi](https://raw.githubusercontent.com/neffiss/OptiApp/v1.2.0/docs/tr/crash.png)
+![Çökme analizi](https://raw.githubusercontent.com/neffiss/OptiApp/v1.3.0/docs/tr/crash.png)
 
 Görüntülerdeki "Demo Game" küçük bir test programıdır.
 
-**1.2 ile gelenler**
-- **Yeni arayüz:** Oyunların kapaklarıyla dizilir, filtreleyip arayabilirsin; her oyunun düzenli bir sayfası var. Oyunlar arasında gezinirken eskisinden az bellek kullanır.
-- **Otomatik çökme analizi:** Oyun çökerek kapanınca uygulama raporu bulur ve olası nedeni açıklar.
-- **DLSS, FSR ve XeSS dosyaları:** Oyunun kendi dosyalarını en yeni resmî sürüme güncelle ya da eskisini geri yükle.
-- **FPS ölçümü:** Ortalama FPS ve %1 düşük, önceki sonuçlarınla karşılaştırmalı.
-- **Oyuna özel profil:** yüksek performans güç planı, HDR, ekran hızı ve ekran kartı.
-- **Kayıtlar:** Oyun kayıtlarını yedekle ve geri yükle.
-- **Bilgisayar kontrolü** ve shader önbelleği temizleme.
-- Hazır ayarlar, ayar paylaşma kodu, favoriler, oyun gizleme, saatin yanında simge ve yeni OptiApp çıkınca haber.
-- Xbox, EA, Ubisoft ve Battle.net oyunlarını da bulur; oyunların boyutunu ve en son ne zaman oynandığını gösterir.
-- Yükleme adını başka bir mod kullanıyorsa kurmadan önce uyarır.
+**1.3 ile gelenler**
+- **Linux desteği (yeni, sorunları bildir lütfen):** Steam oyunlarını ve Heroic ile kurulan Epic ve GOG oyunlarını bulur. OptiScaler'ı kurunca Proton'un istediği başlatma seçeneğini kopyalama düğmesiyle gösterir.
+- **[Rune](https://github.com/anomalyco/rune) ile çizilen yeni arayüz:** En üstte son oynadığın oyun ve görseli, her oyunun kapak renginde sayfalar ve yumuşak geçişler. 1.2'den az bellek kullanır.
 
 - OptiApp, [OptiScaler](https://github.com/optiscaler/OptiScaler) teknolojisini kullanır ve onda hiçbir değişiklik yapmaz. Resmî dosyaları indirip oyunun klasörüne koyar, yani elle kurulumla aynı performansı alırsın.
 - Yapımında yapay zekâ kullanılmıştır.
@@ -92,10 +77,11 @@ Görüntülerdeki "Demo Game" küçük bir test programıdır.
 - İndirdiği OptiScaler dosyasının resmî ve değiştirilmemiş olduğunu kontrol eder.
 - Türkçe ve İngilizce çalışır. Kurulum programı, reklam ve veri toplama yok.
 
-**Kullanımı:** `OptiApp.exe` dosyasını indirip çalıştır, oyununu seç ve **OptiScaler'ı kur**'a bas. Oyunda DLSS, FSR veya XeSS'i aç ve uygulamada yazan menü tuşuna bas.
+**Kullanımı:** Windows'ta `OptiApp.exe` dosyasını indirip çalıştır. Linux'ta `OptiApp-linux-x64.tar.gz` dosyasını indir, aç ve `OptiApp`'i çalıştır. Oyununu seç ve **OptiScaler'ı kur**'a bas. Oyunda DLSS, FSR veya XeSS'i aç ve uygulamada yazan menü tuşuna bas.
 
 **Başlamadan önce**
 - Online oyunlarda kullanma. Hile koruması hesabını banlayabilir.
 - Uygulama henüz imzalı değil, bu yüzden Windows "Windows bilgisayarınızı korudu" uyarısı gösterebilir. Dosyayı GitHub, bu depodaki kaynak koddan derler.
-- **Yalnızca Windows 11'de (64 bit) test edildi.**
-- 1.0 sürümü Black Myth: Wukong Benchmark Tool ile RTX 3080'de denendi. 1.1 ve 1.2 ile gelen özellikler gerçek oyunlarda değil, küçük test programlarıyla denendi. EA, Ubisoft ve Battle.net desteği kurulu bir oyunla denenmedi.
+- **Windows'ta yalnızca Windows 11'de (64 bit) test edildi.**
+- **Linux'ta yalnızca sanal bir Ubuntu 22.04 ekranında, uydurma bir oyunla denendi;** henüz gerçek bir oyunla denenmedi. DLSS dosyalarını güncelleme, FPS ölçümü, güç planı, HDR, ekran hızı ve ekran kartı seçimi yalnızca Windows'ta var.
+- 1.0 sürümü Black Myth: Wukong Benchmark Tool ile RTX 3080'de denendi. Sonradan gelen özellikler gerçek oyunlarda değil, küçük test programlarıyla denendi. EA, Ubisoft ve Battle.net desteği kurulu bir oyunla denenmedi.

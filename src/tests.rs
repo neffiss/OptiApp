@@ -608,7 +608,7 @@ fn reads_system_details() {
     #[cfg(windows)]
     {
         let own = std::env::current_exe().unwrap(); // built with the app's version information
-        assert_eq!(version::file_version(&own).map(|v| [v[0], v[1]]), Some([1, 2]));
+        assert_eq!(version::file_version(&own).map(|v| [v[0], v[1]]), Some([1, 3]));
         assert_eq!(version::original_file_name(&own).as_deref(), Some("OptiApp.exe"));
         assert!(win::processes().len() > 5);
     }
