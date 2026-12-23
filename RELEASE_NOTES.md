@@ -1,12 +1,16 @@
 I love using OptiScaler, but installing it by hand in every game is a chore. So I designed a small app that does it for you.
 
-![Your games as a wall of covers](https://raw.githubusercontent.com/neffiss/OptiApp/v1.3.0/docs/en/library.png)
+![Your games as a wall of covers](https://raw.githubusercontent.com/neffiss/OptiApp/098a0164733a1d9750db81835d3322663c6574e1/docs/en/library.png)
 
-![The page of one game](https://raw.githubusercontent.com/neffiss/OptiApp/v1.3.0/docs/en/game.png)
+![The page of one game](https://raw.githubusercontent.com/neffiss/OptiApp/098a0164733a1d9750db81835d3322663c6574e1/docs/en/game.png)
 
-![OptiScaler presets and settings of a game](https://raw.githubusercontent.com/neffiss/OptiApp/v1.3.0/docs/en/settings.png)
+![OptiScaler presets and settings of a game](https://raw.githubusercontent.com/neffiss/OptiApp/098a0164733a1d9750db81835d3322663c6574e1/docs/en/settings.png)
 
-![Crash analysis](https://raw.githubusercontent.com/neffiss/OptiApp/v1.3.0/docs/en/crash.png)
+![Crash analysis](https://raw.githubusercontent.com/neffiss/OptiApp/098a0164733a1d9750db81835d3322663c6574e1/docs/en/crash.png)
+
+![PC check](https://raw.githubusercontent.com/neffiss/OptiApp/098a0164733a1d9750db81835d3322663c6574e1/docs/en/pc.png)
+
+![Settings of the app](https://raw.githubusercontent.com/neffiss/OptiApp/098a0164733a1d9750db81835d3322663c6574e1/docs/en/app.png)
 
 "Demo Game" in the pictures is a small test program.
 
@@ -46,13 +50,17 @@ I love using OptiScaler, but installing it by hand in every game is a chore. So 
 
 OptiScaler'ı severek kullanıyorum ama her oyuna elle kurmak çok uğraştırıcı. Ben de bunu senin yerine yapan küçük bir uygulama tasarladım.
 
-![Oyunların kapaklarıyla listesi](https://raw.githubusercontent.com/neffiss/OptiApp/v1.3.0/docs/tr/library.png)
+![Oyunların kapaklarıyla listesi](https://raw.githubusercontent.com/neffiss/OptiApp/098a0164733a1d9750db81835d3322663c6574e1/docs/tr/library.png)
 
-![Bir oyunun sayfası](https://raw.githubusercontent.com/neffiss/OptiApp/v1.3.0/docs/tr/game.png)
+![Bir oyunun sayfası](https://raw.githubusercontent.com/neffiss/OptiApp/098a0164733a1d9750db81835d3322663c6574e1/docs/tr/game.png)
 
-![Bir oyunun OptiScaler ayarları](https://raw.githubusercontent.com/neffiss/OptiApp/v1.3.0/docs/tr/settings.png)
+![Bir oyunun OptiScaler ayarları](https://raw.githubusercontent.com/neffiss/OptiApp/098a0164733a1d9750db81835d3322663c6574e1/docs/tr/settings.png)
 
-![Çökme analizi](https://raw.githubusercontent.com/neffiss/OptiApp/v1.3.0/docs/tr/crash.png)
+![Çökme analizi](https://raw.githubusercontent.com/neffiss/OptiApp/098a0164733a1d9750db81835d3322663c6574e1/docs/tr/crash.png)
+
+![Bilgisayar kontrolü](https://raw.githubusercontent.com/neffiss/OptiApp/098a0164733a1d9750db81835d3322663c6574e1/docs/tr/pc.png)
+
+![Uygulamanın ayarları](https://raw.githubusercontent.com/neffiss/OptiApp/098a0164733a1d9750db81835d3322663c6574e1/docs/tr/app.png)
 
 Görüntülerdeki "Demo Game" küçük bir test programıdır.
 
