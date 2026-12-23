@@ -132,6 +132,71 @@ pub const SETTINGS: [Setting; 11] = [
     },
 ];
 
+pub struct Preset {
+    pub label: &'static str,
+    pub help: &'static str,
+    /// Label of a setting and its choice.
+    choices: &'static [(&'static str, &'static str)],
+    frame_gen: bool,
+}
+
+pub const PRESETS: [Preset; 3] = [
+    Preset {
+        label: "Kalite",
+        help: "Kalite (1.5x), otomatik keskinlik, FG kapalı.",
+        choices: &[("Görüntü kalitesi", "Kalite (1.5x)"), ("Keskinlik", "Otomatik")],
+        frame_gen: false,
+    },
+    Preset {
+        label: "Dengeli",
+        help: "Dengeli (1.7x), hafif keskinlik, FG kapalı.",
+        choices: &[("Görüntü kalitesi", "Dengeli (1.7x)"), ("Keskinlik", "Hafif")],
+        frame_gen: false,
+    },
+    Preset {
+        label: "En yüksek FPS",
+        help: "Performans (2.0x), orta keskinlik ve oyunda varsa FG. Gecikme biraz artar.",
+        choices: &[("Görüntü kalitesi", "Performans (2.0x)"), ("Keskinlik", "Orta")],
+        frame_gen: true,
+    },
+];
+
+impl Preset {
+    /// `game_frame_gen` is what the game itself ships; without any, frame generation stays off.
+    pub fn apply(&self, dir: &Path, game_frame_gen: &[&str]) -> Result<()> {
+        let frame_gen = match () {
+            () if self.frame_gen && game_frame_gen.contains(&"DLSS FG") => "DLSS FG → FSR FG",
+            () if self.frame_gen && game_frame_gen.contains(&"FSR FG") => "FSR FG → FSR FG",
+            () => "Kapalı",
+        };
+        for (label, choice) in self.choices.iter().chain([&("Kare üretimi (FG)", frame_gen)]) {
+            let setting = SETTINGS.iter().find(|s| s.label == *label).ok_or(*label)?;
+            setting.choose(dir, setting.choices.iter().position(|c| c.0 == *choice).ok_or(*choice)?)?;
+        }
+        Ok(())
+    }
+}
+
+/// Settings as a short text to send to a friend: one character per setting, "-" for a value that is not in our lists.
+/// Only positions in our own lists are sent, so a code can never write anything else into the file.
+const CODE: &str = "OPTI1-";
+
+pub fn to_code(values: &ini::Values) -> String {
+    let letter = |s: &Setting| s.current(values).and_then(|c| char::from_digit(c as u32, 36)).unwrap_or('-');
+    CODE.chars().chain(SETTINGS.iter().map(letter)).collect::<String>().to_uppercase()
+}
+
+/// The choice for each setting, or None when the text is not a valid code.
+pub fn from_code(code: &str) -> Option<Vec<Option<usize>>> {
+    let code = code.trim().to_uppercase();
+    let letters: Vec<char> = code.strip_prefix(CODE)?.chars().collect();
+    let choice = |(letter, setting): (&char, &Setting)| match letter {
+        '-' => Some(None),
+        _ => letter.to_digit(36).map(|d| d as usize).filter(|c| *c < setting.choices.len()).map(Some),
+    };
+    (letters.len() == SETTINGS.len()).then(|| letters.iter().zip(&SETTINGS).map(choice).collect())?
+}
+
 fn same(a: &str, b: &str) -> bool {
     match (a.parse::<f64>(), b.parse::<f64>()) {
         (Ok(a), Ok(b)) => (a - b).abs() < 0.001, // OptiScaler saves 0.4 as 0.400000

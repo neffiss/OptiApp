@@ -1,4 +1,5 @@
 //! Finds games and installs, updates and removes OptiScaler. Knows nothing about the window.
+use crate::libraries;
 use crate::strings::{t, tf};
 use crate::win;
 use serde_json::Value;
@@ -16,7 +17,7 @@ use std::time::Duration;
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
 pub type Result<T> = std::result::Result<T, Error>;
 
-fn lower(path: &Path) -> String {
+pub fn lower(path: &Path) -> String {
     path.to_string_lossy().to_lowercase()
 }
 
@@ -44,6 +45,14 @@ pub struct Game {
     pub frame_gen: Vec<&'static str>,
     pub anti_cheats: Vec<String>,
     pub steam_id: String,
+    pub store: &'static str,
+    /// The address that starts the game through its store, or "" to start the program itself.
+    pub launch: String,
+    pub size: u64,
+    /// Seconds since 1970; only Steam tells.
+    pub last_played: Option<u64>,
+    /// DLSS, FSR and XeSS files of the game itself.
+    pub libraries: Vec<PathBuf>,
     pub cover: Option<PathBuf>,
     pub hero: Option<PathBuf>,
     pub installed: Option<Installed>,
@@ -190,12 +199,22 @@ pub mod scanner {
 
     pub fn scan_all(manual_list: &Path) -> Vec<Game> {
         let mut games: Vec<Game> = Vec::new();
-        for found in steam_games().into_iter().chain(epic_games()).chain(gog_games()) {
+        let launchers = epic_games().into_iter().chain(gog_games()).chain(ea_games()).chain(ubisoft_games()).chain(battle_net_games()).chain(xbox_games());
+        for mut found in steam_games().into_iter().chain(launchers) {
+            found.root = found.root.components().collect(); // without a trailing slash, so the same folder is recognised
             if games.iter().any(|g| lower(&g.root) == lower(&found.root)) {
                 continue;
             }
             if let Some(game) = inspect(&found.name, &found.root, None) {
-                games.push(Game { steam_id: found.steam_id, cover: found.cover, hero: found.hero, ..game });
+                games.push(Game {
+                    steam_id: found.steam_id,
+                    store: found.store,
+                    launch: found.launch,
+                    last_played: found.last_played,
+                    cover: found.cover,
+                    hero: found.hero,
+                    ..game
+                });
             }
         }
         for line in fs::read_to_string(manual_list).unwrap_or_default().lines() {
@@ -208,7 +227,12 @@ pub mod scanner {
     }
 
     pub fn inspect_exe(exe: &Path) -> Option<Game> {
-        inspect(&exe.file_stem()?.to_string_lossy(), exe.parent()?, Some(exe))
+        // Unreal games: Game\Project\Binaries\Win64\Project-Win64-Shipping.exe, with Game\Engine beside the project.
+        let unreal = exe.ancestors().nth(4).filter(|r| lower(exe).contains(r"\binaries\win") && r.join("Engine").is_dir());
+        match unreal.and_then(|r| Some((r, r.file_name()?))) {
+            Some((root, name)) => inspect(&name.to_string_lossy(), root, Some(exe)),
+            None => inspect(&exe.file_stem()?.to_string_lossy(), exe.parent()?, Some(exe)),
+        }
     }
 
     struct Entry {
@@ -231,15 +255,19 @@ pub mod scanner {
 
     /// Looks through a game's folder. None when it holds no game program.
     pub fn inspect(name: &str, root: &Path, exe: Option<&Path>) -> Option<Game> {
-        let mut game = Game { name: name.into(), root: root.into(), ..Game::default() };
         let mut files = Vec::new();
         walk(root, &mut files);
+        let size = files.iter().map(|f| f.size).sum();
+        let mut game = Game { name: name.into(), root: root.into(), size, ..Game::default() };
         let installed_dir = files.iter().find(|f| f.name == installer::MANIFEST.to_lowercase()).and_then(|f| f.path.parent());
         // Files we installed ourselves must not count as the game's own upscaler support.
         let ours = installed_dir.map(installer::created_files).unwrap_or_default();
         for f in &files {
             add_once(&mut game.anti_cheats, anti_cheat_of(&f.name).map(String::from));
             if !ours.contains(&lower(&f.path)) {
+                if libraries::is_known(&f.name) {
+                    game.libraries.push(f.path.clone());
+                }
                 let frame_gen = frame_gen_of(&f.name);
                 add_once(&mut game.frame_gen, frame_gen);
                 if frame_gen.is_none() {
@@ -273,11 +301,15 @@ pub mod scanner {
         })
     }
 
+    pub fn steam_dir() -> Option<PathBuf> {
+        let key = RegKey::predef(HKEY_CURRENT_USER).open_subkey(r"Software\Valve\Steam");
+        let steam: String = key.and_then(|k| k.get_value("SteamPath")).ok()?;
+        Some(PathBuf::from(steam.replace('/', "\\")))
+    }
+
     fn steam_games() -> Vec<Game> {
         let mut games = Vec::new();
-        let key = RegKey::predef(HKEY_CURRENT_USER).open_subkey(r"Software\Valve\Steam");
-        let Ok(steam) = key.and_then(|k| k.get_value::<String, _>("SteamPath")) else { return games };
-        let steam = PathBuf::from(steam.replace('/', "\\"));
+        let Some(steam) = steam_dir() else { return games };
         let libraries = fs::read_to_string(steam.join(r"steamapps\libraryfolders.vdf")).unwrap_or_default();
         for library in vdf(&libraries, "path") {
             let apps = Path::new(&library.replace("\\\\", "\\")).join("steamapps");
@@ -296,6 +328,9 @@ pub mod scanner {
                     name: name.into(),
                     root,
                     steam_id: id.into(),
+                    store: "Steam",
+                    launch: format!("steam://rungameid/{id}"),
+                    last_played: vdf(&text, "LastPlayed").next().and_then(|n| n.parse().ok()).filter(|n| *n > 0),
                     cover: art(&artwork, &["library_600x900.jpg", "library_capsule.jpg"]),
                     hero: art(&artwork, &["library_hero.jpg"]),
                     ..Game::default()
@@ -314,7 +349,8 @@ pub mod scanner {
             }
             let json: Value = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
             let root = std::path::absolute(json["InstallLocation"].as_str()?).ok()?;
-            root.is_dir().then_some(Game { name: json["DisplayName"].as_str()?.into(), root, ..Game::default() })
+            let launch = json["AppName"].as_str().map(|id| format!("com.epicgames.launcher://apps/{id}?action=launch&silent=true")).unwrap_or_default();
+            root.is_dir().then_some(Game { name: json["DisplayName"].as_str()?.into(), root, store: "Epic", launch, ..Game::default() })
         };
         fs::read_dir(data.join(r"Epic\EpicGamesLauncher\Data\Manifests")).into_iter().flatten().flatten().filter_map(read).collect()
     }
@@ -324,9 +360,68 @@ pub mod scanner {
         let read = |id: io::Result<String>| {
             let game = key.open_subkey(id.ok()?).ok()?;
             let root = PathBuf::from(game.get_value::<String, _>("path").ok()?);
-            root.is_dir().then_some(Game { name: game.get_value("gameName").ok()?, root, ..Game::default() })
+            root.is_dir().then_some(Game { name: game.get_value("gameName").ok()?, root, store: "GOG", ..Game::default() })
         };
         key.enum_keys().filter_map(read).collect()
+    }
+
+    /// Every subkey of a registry key, with its name.
+    fn subkeys(path: &str) -> Vec<(String, RegKey)> {
+        let Ok(key) = RegKey::predef(HKEY_LOCAL_MACHINE).open_subkey(path) else { return Vec::new() };
+        key.enum_keys().flatten().filter_map(|name| Some((name.clone(), key.open_subkey(name).ok()?))).collect()
+    }
+
+    fn folder_name(root: &Path) -> Option<String> {
+        Some(root.file_name()?.to_string_lossy().into_owned())
+    }
+
+    fn ea_games() -> Vec<Game> {
+        let read = |(name, key): (String, RegKey)| {
+            let root = PathBuf::from(key.get_value::<String, _>("Install Dir").ok()?);
+            let name = key.get_value("DisplayName").unwrap_or(name);
+            root.is_dir().then_some(Game { name, root, store: "EA", ..Game::default() })
+        };
+        [r"SOFTWARE\WOW6432Node\EA Games", r"SOFTWARE\EA Games"].into_iter().flat_map(subkeys).filter_map(read).collect()
+    }
+
+    fn ubisoft_games() -> Vec<Game> {
+        let read = |(id, key): (String, RegKey)| {
+            let root = PathBuf::from(key.get_value::<String, _>("InstallDir").ok()?.replace('/', "\\"));
+            let game = Game { name: folder_name(&root)?, store: "Ubisoft", launch: format!("uplay://launch/{id}/0"), ..Game::default() };
+            root.is_dir().then_some(Game { root, ..game })
+        };
+        subkeys(r"SOFTWARE\WOW6432Node\Ubisoft\Launcher\Installs").into_iter().filter_map(read).collect()
+    }
+
+    fn battle_net_games() -> Vec<Game> {
+        let read = |(_, key): (String, RegKey)| {
+            let text = |value| key.get_value::<String, _>(value).ok();
+            let (name, root) = (text("DisplayName")?, PathBuf::from(text("InstallLocation")?));
+            let is_game = text("Publisher")?.starts_with("Blizzard") && name != "Battle.net";
+            (is_game && root.is_dir()).then_some(Game { name, root, store: "Battle.net", ..Game::default() })
+        };
+        subkeys(r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall").into_iter().filter_map(read).collect()
+    }
+
+    /// Each drive with Xbox games has a .GamingRoot file: "RGBX", a count, then the folder as UTF-16.
+    pub fn gaming_root(file: &[u8]) -> Option<String> {
+        let units = file.strip_prefix(b"RGBX")?.get(4..)?.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]]));
+        let folder = String::from_utf16(&units.take_while(|c| *c != 0).collect::<Vec<_>>()).ok()?;
+        (!folder.is_empty() && !folder.contains("..")).then_some(folder)
+    }
+
+    fn xbox_games() -> Vec<Game> {
+        let mut games = Vec::new();
+        for drive in ('A'..='Z').map(|c| PathBuf::from(format!("{c}:\\"))) {
+            let Some(folder) = fs::read(drive.join(".GamingRoot")).ok().and_then(|f| gaming_root(&f)) else { continue };
+            for item in fs::read_dir(drive.join(folder)).into_iter().flatten().flatten() {
+                let root = item.path().join("Content");
+                if root.join("MicrosoftGame.config").is_file() {
+                    games.push(Game { name: item.file_name().to_string_lossy().into_owned(), root, store: "Xbox", ..Game::default() });
+                }
+            }
+        }
+        games
     }
 }
 
@@ -471,7 +566,29 @@ pub mod installer {
         DLL_NAMES.into_iter().chain(["OptiScaler.asi"]).find(is_opti)
     }
 
-    fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
+    /// Files with a name OptiScaler could take that belong to another mod or to the game: name and owner.
+    pub fn occupied(dir: &Path) -> Vec<(&'static str, String)> {
+        let ours = created_or_replaced(dir);
+        let owner = |n: &'static str| {
+            let file = dir.join(n);
+            if !file.exists() || ours.contains(&lower(&file)) {
+                return None;
+            }
+            let original = win::original_file_name(&file).unwrap_or_default();
+            let known = [("reshade", "ReShade"), ("specialk", "Special K"), ("dxvk", "DXVK"), ("enb", "ENB")];
+            let mod_name = known.iter().find(|(key, _)| original.to_lowercase().contains(key)).map(|(_, name)| name.to_string());
+            Some((n, mod_name.unwrap_or_default()))
+        };
+        DLL_NAMES.into_iter().filter_map(owner).collect()
+    }
+
+    /// Everything the manifest lists; other parts of the app must leave these files alone.
+    pub fn created_or_replaced(dir: &Path) -> HashSet<String> {
+        let records = read_manifest(dir).map(|m| m.1).unwrap_or_default();
+        records.iter().filter(|r| r.kind != 'D').map(|r| lower(&dir.join(&r.path))).collect()
+    }
+
+    pub fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
         let mut name = path.as_os_str().to_owned();
         name.push(suffix);
         name.into()
@@ -683,7 +800,7 @@ pub mod ini {
     }
 }
 
-fn agent(whole_request: Option<Duration>) -> ureq::Agent {
+pub fn agent(whole_request: Option<Duration>) -> ureq::Agent {
     let quick = Some(Duration::from_secs(8));
     ureq::Agent::config_builder()
         .tls_config(
@@ -703,9 +820,36 @@ fn agent(whole_request: Option<Duration>) -> ureq::Agent {
 }
 
 /// Downloads a small text; the user is waiting, so it gives up quickly.
-fn fetch(url: &str) -> Result<String> {
+pub fn fetch(url: &str) -> Result<String> {
     let mut response = agent(Some(Duration::from_secs(8))).get(url).call()?;
     Ok(response.body_mut().with_config().limit(50 << 20).read_to_string()?)
+}
+
+/// Downloads a text of many megabytes that is needed to go on, so it may take a while.
+pub fn fetch_large(url: &str) -> Result<String> {
+    let mut response = agent(None).get(url).call()?;
+    Ok(response.body_mut().with_config().limit(200 << 20).read_to_string()?)
+}
+
+/// Saves a large file; `progress` gets the finished part from 0 to 1.
+pub fn download(url: &str, target: &Path, progress: &dyn Fn(f32)) -> Result<()> {
+    let mut response = agent(None).get(url).call()?;
+    let total = response.body().content_length();
+    let (mut body, mut file, mut buffer) = (response.body_mut().as_reader(), File::create(target)?, vec![0; 1 << 16]);
+    let mut done = 0;
+    loop {
+        let n = body.read(&mut buffer)?;
+        if n == 0 {
+            break;
+        }
+        file.write_all(&buffer[..n])?;
+        done += n as u64;
+        progress(done as f32 / total.unwrap_or(0).max(1) as f32);
+    }
+    if total.is_some_and(|total| total != done) {
+        return Err(t("İndirme yarıda kesildi.").into());
+    }
+    Ok(())
 }
 
 /// Fetches the latest stable OptiScaler from its official GitHub releases into a local cache.
@@ -768,20 +912,7 @@ pub mod package {
         let (url, hash) = asset(&release).ok_or(t("İndirme adresi ya da SHA-256 özeti doğrulanamadı."))?;
 
         let archive = cache.join("download.7z");
-        let mut response = agent(None).get(url).call()?;
-        let total = response.body().content_length().unwrap_or(0).max(1);
-        let (mut body, mut file, mut buffer) = (response.body_mut().as_reader(), File::create(&archive)?, vec![0; 1 << 16]);
-        let mut done = 0;
-        loop {
-            let n = body.read(&mut buffer)?;
-            if n == 0 {
-                break;
-            }
-            file.write_all(&buffer[..n])?;
-            done += n as u64;
-            progress(done as f32 / total as f32);
-        }
-        drop(file);
+        download(url, &archive, progress)?;
         if installer::hash(&archive)? != hash {
             return Err(t("İndirilen dosyanın SHA-256 özeti tutmuyor.").into());
         }

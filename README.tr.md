@@ -10,15 +10,25 @@ OptiApp'i OptiScaler ekibi yapmıyor ve desteklemiyor. OptiApp sorunlarını onl
 
 ## Neler yapar
 
-- Steam, Epic ve GOG oyunlarını bulur. Diğer oyunları `.exe` dosyasını seçerek ekleyebilirsin.
+- Steam, Epic, GOG, Xbox, EA, Ubisoft ve Battle.net oyunlarını bulur. Diğer oyunları `.exe` dosyasını seçerek ekleyebilirsin.
 - Oyunda DLSS, FSR, XeSS ve kare üretimi dosyası olup olmadığını gösterir.
 - Oyunda hile koruması varsa uyarır.
 - OptiScaler'ın son kararlı sürümünü resmî GitHub sayfasından indirir ve SHA-256 özetini doğrular.
 - Değiştirdiği her oyun dosyasını yedekler, OptiScaler'ı kaldırınca geri yükler.
 - OptiScaler menüsünü açan tuşu seçtirir; Insert tuşu olmayan klavyeler için.
 - Her oyunun başlıca OptiScaler ayarlarını oyunu açmadan değiştirir: görüntü ölçekleyici, görüntü kalitesi, DLSS modeli, kare üretimi, keskinlik, FPS sınırı, V-Sync ve FPS göstergesi. Ayarları diğer oyunlarına uygulayabilir ya da varsayılana döndürebilirsin.
-- Oyunlarını başlatır, listede arama yapar.
+- Bu ayarlar için hazır seçenekler ve arkadaşınla paylaşabileceğin kısa bir kod sunar.
+- Oyunlarını başlatır, saatin yanındaki simgeden de. Listede arayabilir, favori seçebilir ve oyun gizleyebilirsin.
 - Yeni OptiScaler sürümü çıkınca haber verir ve ayarlarını koruyarak günceller.
+
+OptiScaler dışında da işe yarar:
+
+- **Çökmeler:** Oyunu seçince ve oyun kapanınca son 30 günün çökme raporlarını kendiliğinden bulur ve olası nedeni açıklar. Windows kayıtlarını, Unreal ve Unity oyunlarının raporlarını okur. Nedenler tahmindir.
+- **DLSS, FSR ve XeSS dosyaları:** Oyunun kendi dosyalarını en yeni resmî sürüme günceller, istersen eskisini geri yükler.
+- **Oyun açıkken:** Yüksek performans güç planına geçer, HDR'ı açar ya da ekran hızını değiştirir; oyun kapanınca geri alır. Her oyunun ekran kartını da seçebilirsin.
+- **FPS ölçümü:** Intel'in PresentMon aracıyla bir dakika boyunca ortalama FPS'i ve %1 düşük değerini ölçer, öncekilerle karşılaştırır.
+- **Kayıtlar:** Ludusavi listesindeki oyunların kayıtlarını yedekler ve geri yükler.
+- **Bilgisayar kontrolü:** Sürücü, ekran hızı, GPU zamanlaması, Oyun Modu, bellek, diskler, Visual C++ ve DirectX dosyaları. Shader önbelleğini de temizleyebilir.
 
 **OptiScaler'ı online oyunlarda kullanma.** Hile koruması hesabını banlayabilir. OptiApp her korumayı tespit edemez.
 
@@ -28,6 +38,6 @@ OptiApp'i OptiScaler ekibi yapmıyor ve desteklemiyor. OptiApp sorunlarını onl
 
 [Releases sayfasından](https://github.com/neffiss/OptiApp/releases/latest) `OptiApp.exe` dosyasını indirip çalıştır. Uygulama henüz imzalı değil, bu yüzden Windows "Windows bilgisayarınızı korudu" uyarısı gösterebilir.
 
-Kaldırmak için önce OptiScaler kurduğun oyunlarda **Kaldır** düğmesini kullan. Sonra `OptiApp.exe` dosyasını ve `%LOCALAPPDATA%\OptiApp` klasörünü sil.
+Kaldırmak için önce OptiScaler kurduğun oyunlarda **Kaldır** düğmesini kullan. DLSS, FSR ya da XeSS dosyalarını güncellediysen onları da geri yükle. Sonra `OptiApp.exe` dosyasını ve `%LOCALAPPDATA%\OptiApp` klasörünü sil. Kayıt yedeklerin sen silene kadar `Belgeler\OptiApp Saves` klasöründe kalır.
 
 Gizlilik, kod imzalama ve derleme bilgileri [İngilizce sayfada](README.md).

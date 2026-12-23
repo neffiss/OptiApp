@@ -10,7 +10,7 @@ OptiApp is not made or supported by the OptiScaler team. Please report OptiApp p
 
 ## What it does
 
-- Finds your Steam, Epic and GOG games. You can add other games by choosing their `.exe` file.
+- Finds your Steam, Epic, GOG, Xbox, EA, Ubisoft and Battle.net games. You can add other games by choosing their `.exe` file.
 - Shows whether a game ships DLSS, FSR, XeSS or frame generation files.
 - Warns you when a game uses an anti-cheat.
 - Downloads the latest stable OptiScaler from its official GitHub releases and checks its SHA-256 hash.
@@ -18,8 +18,18 @@ OptiApp is not made or supported by the OptiScaler team. Please report OptiApp p
 - Tells you when a new OptiScaler version is out and updates your games without losing your settings.
 - Lets you pick the key that opens the OptiScaler menu, for keyboards without an Insert key.
 - Changes the main OptiScaler settings of each game without opening the game: upscaler, image quality, DLSS model, frame generation, sharpness, FPS limit, V-Sync and FPS display. You can apply them to your other games or reset them.
-- Starts your games and lets you search the list.
+- Has presets for those settings, and a short code to share them with a friend.
+- Starts your games, also from the icon next to the clock. You can search the list, mark favorites and hide games.
 - Works in English and Turkish.
+
+It also helps with things that have nothing to do with OptiScaler:
+
+- **Crashes:** when you select a game, and when it closes, it looks for crash reports of the last 30 days and explains the likely cause. It reads Windows' records and the reports of Unreal and Unity games. The causes are estimates.
+- **DLSS, FSR and XeSS files:** updates a game's own files to the newest official version, and restores the originals.
+- **While a game runs:** switches to the high performance power plan, turns on HDR or changes the refresh rate, and undoes it when the game closes. You can also choose the graphics card for each game.
+- **FPS test:** measures the average FPS and 1% low for a minute with Intel's PresentMon and compares the results with earlier ones.
+- **Saves:** backs up and restores the saved games of the games in the Ludusavi list.
+- **PC check:** driver, refresh rate, GPU scheduling, Game Mode, memory, drives, Visual C++ and DirectX files. It can also clean the shader cache.
 
 **Do not use OptiScaler in online games.** Anti-cheat software may ban your account. OptiApp cannot detect every anti-cheat.
 
@@ -29,11 +39,19 @@ OptiApp is not made or supported by the OptiScaler team. Please report OptiApp p
 
 Download `OptiApp.exe` from the [Releases page](https://github.com/neffiss/OptiApp/releases/latest) and run it. There is no installer. The app is not signed yet, so Windows may show a "Windows protected your PC" warning.
 
-To uninstall, first use **Remove** on each game where you installed OptiScaler. Then delete `OptiApp.exe` and the folder `%LOCALAPPDATA%\OptiApp`.
+To uninstall, first use **Remove** on each game where you installed OptiScaler. If you updated DLSS, FSR or XeSS files, restore them first too. Then delete `OptiApp.exe` and the folder `%LOCALAPPDATA%\OptiApp`. Your save backups stay in `Documents\OptiApp Saves` until you delete them.
 
 ## Changes it makes to your PC
 
-OptiApp only writes to the folder of a game when you install, update or remove OptiScaler or change its settings or menu key, and to `%LOCALAPPDATA%\OptiApp`, where it keeps your language, your menu key, the games you added and the downloaded OptiScaler package. It lists the files it installed in `OptiApp.manifest` in the game's folder.
+OptiApp changes something only when you ask for it:
+
+- **A game's folder:** when you install, update or remove OptiScaler, change its settings or menu key, or update or restore DLSS, FSR and XeSS files. It lists what it installed in `OptiApp.manifest` and `OptiApp.libraries` there.
+- **`%LOCALAPPDATA%\OptiApp`:** your choices, the games you added, FPS results and downloaded files.
+- **`Documents\OptiApp Saves`:** the save backups you make. Restoring one writes to the game's save folders, after backing up the current saves.
+- **Windows settings:** the graphics card you choose for a game is saved in Windows' own list. Power plan, HDR and refresh rate change only while a game with such a profile runs. If the PC stops before they are undone, OptiApp undoes them at its next start.
+- **Shader cache:** deleted when you confirm it. Windows and the driver create it again.
+
+The FPS test needs administrator permission, because Windows allows PresentMon to measure other programs only that way. OptiApp itself never runs as administrator.
 
 ## Build
 
@@ -47,11 +65,15 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1
 
 OptiApp does not collect or send any information about you, your PC or your games, and has no telemetry.
 
-It downloads the following from GitHub. As with any download, GitHub sees your IP address; see the [GitHub privacy statement](https://docs.github.com/site-policy/privacy-policies/github-privacy-statement).
+It reads crash reports on your PC only and sends them nowhere. It downloads the following from GitHub. As with any download, GitHub sees your IP address; see the [GitHub privacy statement](https://docs.github.com/site-policy/privacy-policies/github-privacy-statement).
 
+- At startup: the number of the latest OptiApp version.
 - At startup and when you press Refresh: the number of the latest OptiScaler version.
 - At startup or when you press Refresh, at most once a day: the public anti-cheat list of [AreWeAntiCheatYet](https://github.com/AreWeAntiCheatYet/AreWeAntiCheatYet). The whole list is downloaded and compared on your PC.
 - When you install or update: the OptiScaler package.
+- When you update DLSS, FSR or XeSS: the files from the official pages of [NVIDIA](https://github.com/NVIDIA/DLSS), [AMD](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK) and [Intel](https://github.com/intel/xess). Their licenses apply. OptiApp checks that each file is signed.
+- When you back up or restore saves, at most once a week: the whole [Ludusavi list](https://github.com/mtkennerly/ludusavi-manifest), which is based on PCGamingWiki. It is searched on your PC.
+- When you start an FPS test: [PresentMon](https://github.com/GameTechDev/PresentMon). OptiApp checks its SHA-256 hash and signature.
 
 ## Code signing policy
 

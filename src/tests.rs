@@ -1,5 +1,6 @@
 use crate::core::{ini as core_ini, *};
-use crate::settings::SETTINGS;
+use crate::settings::{PRESETS, SETTINGS, from_code, to_code};
+use crate::{care, crash, libraries, play, system, win};
 use crate::strings::{EN, ENGLISH, t, tf};
 use std::collections::BTreeMap;
 use std::fs::{self, File};
@@ -81,14 +82,14 @@ fn unreal_game(root: &Path) -> PathBuf {
 #[test]
 fn every_text_is_translated() {
     let (mut used, mut literals) = (Vec::new(), Vec::new());
-    for source in [include_str!("main.rs"), include_str!("core.rs")] {
+    for source in [include_str!("main.rs"), include_str!("core.rs"), include_str!("pages.rs"), include_str!("care.rs"), include_str!("crash.rs"), include_str!("libraries.rs"), include_str!("play.rs"), include_str!("system.rs"), include_str!("tray.rs")] {
         for line in source.lines().filter(|l| !l.trim_start().starts_with("//")) {
             let mut rest = line;
             while let Some(start) = rest.find('"') {
                 let before = &rest[..start];
                 let body = &rest[start + 1..];
                 let Some(end) = body.char_indices().find(|(i, c)| *c == '"' && !body[..*i].ends_with('\\')).map(|(i, _)| i) else { break };
-                let text = body[..end].replace("\\n", "\n");
+                let text = body[..end].replace("\\n", "\n").replace("\\\"", "\"").replace(r"\\", r"\");
                 let call = before.strip_suffix("tf(").or(before.strip_suffix("t("));
                 literals.push(text.clone());
                 let is_key = call.is_some_and(|b| !b.ends_with(|c: char| c.is_alphanumeric() || c == '_'));
@@ -104,6 +105,7 @@ fn every_text_is_translated() {
         let choices = setting.choices.iter().map(|c| c.0).filter(|c| !is_name(c));
         used.extend([setting.label, setting.help].into_iter().chain(choices).map(String::from));
     }
+    used.extend(PRESETS.iter().flat_map(|p| [p.label, p.help]).map(String::from));
     used.retain(|u| u != "Türkçe"); // each language is listed under its own name
     let missing: Vec<_> = used.iter().filter(|u| !EN.iter().any(|(k, _)| k == u)).collect();
     let unused: Vec<_> = EN.iter().filter(|(k, _)| !used.iter().chain(&literals).any(|u| u == k)).collect();
@@ -347,4 +349,282 @@ fn only_accepts_official_hashed_downloads() {
     for tag in ["", "v", "1.0", r"v..\\..\\x", "v1/x"] {
         assert!(package::parse_release(&format!(r#"{{"tag_name":"{tag}"}}"#)).is_err(), "{tag}");
     }
+}
+
+#[test]
+fn presets_and_codes() {
+    let t = Temp::new("presets");
+    put(t.0.join("OptiScaler.ini"), "[Menu]\r\nScale=2.0\r\n");
+    let shown = |label: &str| {
+        let setting = SETTINGS.iter().find(|s| s.label == label).unwrap();
+        setting.current(&core_ini::read(&t.0)).map(|c| setting.choices[c].0)
+    };
+    for preset in &PRESETS {
+        preset.apply(&t.0, &["DLSS FG"]).unwrap();
+    }
+    assert_eq!((shown("Görüntü kalitesi"), shown("Kare üretimi (FG)")), (Some("Performans (2.0x)"), Some("DLSS FG → FSR FG")));
+    let code = to_code(&core_ini::read(&t.0));
+    PRESETS[2].apply(&t.0, &[]).unwrap();
+    assert_eq!(shown("Kare üretimi (FG)"), Some("Kapalı"), "a game without frame generation");
+
+    let choices = from_code(&format!(" {} ", code.to_lowercase())).unwrap();
+    for (setting, choice) in SETTINGS.iter().zip(&choices) {
+        setting.choose(&t.0, choice.unwrap()).unwrap();
+    }
+    assert_eq!(to_code(&core_ini::read(&t.0)), code, "a code brings the same settings back");
+    put(t.0.join("OptiScaler.ini"), "[Framerate]\r\nFramerateLimit=77");
+    assert_eq!(from_code(&to_code(&core_ini::read(&t.0))).unwrap()[6], None, "leaves a value of its own alone");
+    for bad in ["", "OPTI1-", "OPTI1-ZZZZZZZZZZZ", "OPTI1-000000000000", "OPTI2-00000000000", "OPTI1-0000000000ü"] {
+        assert!(from_code(bad).is_none(), "{bad}");
+    }
+}
+
+#[test]
+fn replaces_and_restores_libraries() {
+    let t = Temp::new("libraries");
+    let (game_dir, new, newer) = (t.0.join("game"), t.0.join("new.dll"), t.0.join("newer.dll"));
+    let dll = game_dir.join(r"bin\nvngx_dlss.dll");
+    let extra = game_dir.join(r"bin\amd_fidelityfx_upscaler_dx12.dll");
+    put(dll.clone(), "original");
+    put(new.clone(), "new");
+    put(newer.clone(), "newer");
+    let before = snapshot(&game_dir);
+    let game = Game { root: game_dir.clone(), exe: game_dir.join(r"bin\game.exe"), ..Game::default() };
+
+    libraries::place_for_test(&game_dir, &new, &dll).unwrap();
+    libraries::place_for_test(&game_dir, &newer, &dll).unwrap();
+    libraries::place_for_test(&game_dir, &new, &extra).unwrap();
+    assert_eq!((read(dll.clone()), read(extra.clone())), ("newer".into(), "new".into()));
+    assert_eq!(libraries::restore(&game).unwrap(), 1);
+    assert_eq!(snapshot(&game_dir), before, "two updates in a row still restore the original");
+
+    // A game update replaced our file: its version wins, also as the next backup.
+    libraries::place_for_test(&game_dir, &new, &dll).unwrap();
+    put(dll.clone(), "from a game update");
+    libraries::place_for_test(&game_dir, &newer, &dll).unwrap();
+    libraries::restore(&game).unwrap();
+    assert_eq!(read(dll.clone()), "from a game update");
+    libraries::place_for_test(&game_dir, &new, &dll).unwrap();
+    put(dll.clone(), "second update");
+    libraries::restore(&game).unwrap();
+    assert_eq!(read(dll.clone()), "second update");
+    assert_eq!(snapshot(&game_dir).len(), before.len(), "nothing left behind");
+
+    // OptiScaler took the place of our file: the original must survive.
+    let (package_dir, ffx) = (t.0.join("package"), game_dir.join(r"bin\amd_fidelityfx_dx12.dll"));
+    package(&package_dir);
+    put(ffx.clone(), "game-ffx");
+    let before = snapshot(&game_dir);
+    libraries::place_for_test(&game_dir, &new, &ffx).unwrap();
+    installer::install(&package_dir, "v1", &game_dir.join("bin"), "dxgi.dll").unwrap();
+    let state = snapshot(&game_dir);
+    assert!(libraries::restore(&game).is_err());
+    assert_eq!(snapshot(&game_dir), state);
+    installer::uninstall(&game_dir.join("bin"), false).unwrap();
+    libraries::restore(&game).unwrap();
+    assert_eq!(snapshot(&game_dir), before);
+
+    put(game_dir.join("OptiApp.libraries"), "x\t..\\new.dll\r\n");
+    assert!(libraries::restore(&game).is_err() && new.exists(), "refuses paths outside the game");
+}
+
+#[test]
+fn explains_crashes() {
+    let t = Temp::new("crash");
+    let event = |app: &str, module: &str, dir: &str, minute: u32| {
+        format!("<Event xmlns='x'><System><TimeCreated SystemTime='2026-12-23T16:{minute:02}:58.7881572Z'/></System><EventData><Data Name='ModuleName'>{module}</Data><Data Name='ExceptionCode'>C0000005</Data><Data Name='AppPath'>{app}</Data><Data Name='ModulePath'>{dir}\\{module}</Data></EventData></Event>")
+    };
+    let (game, windows) = (r"C:\Games\Tom &amp; Co", r"C:\WINDOWS\System32");
+    let xml = event(r"C:\games\Tom &amp; Co\bin\x.exe", "nvwgf2umx.dll", windows, 50) + &event(r"C:\Games\Tom &amp; Co 2\x.exe", "x.exe", game, 40) + &event(r"C:\Games\Tom &amp; Co\x.exe", "dxgi.dll", game, 30) + &event(r"C:\Games\Tom &amp; Co\x.exe", "dxgi.dll", windows, 10);
+    let mut found = crash::parse_crashes(&xml, Path::new(r"C:\Games\Tom & Co"));
+    assert_eq!(found.iter().map(|c| c.module.as_str()).collect::<Vec<_>>(), ["nvwgf2umx.dll", "dxgi.dll", "dxgi.dll"], "not the game next to it");
+    assert_eq!((found[0].time, found[0].code.as_str()), (system::days(2026, 12, 23) as u64 * 86400 + 16 * 3600 + 50 * 60 + 58, "c0000005"));
+    let what = |c: &crash::Crash| crash::explain(c, Some("dxgi.dll")).0;
+    assert_eq!(what(&found[0]), "Ekran kartı sürücüsü çöktü");
+    assert_eq!(what(&found[1]), "OptiScaler çöktü");
+    assert_eq!(what(&found[2]), "Çökme Windows'un genel bir dosyasında göründü", "Windows has a dxgi.dll too");
+    crash::add_hints(&mut found, "<Event ><Provider Name='Display'/><EventID>4101</EventID><TimeCreated SystemTime='2026-12-23T16:11:30.0Z'/></Event>");
+    assert_eq!(found.iter().map(|c| c.driver_reset).collect::<Vec<_>>(), [false, false, true]);
+    assert_eq!(what(&found[2]), "Ekran kartı yanıt vermeyi kesti");
+
+    // Shortened from real reports.
+    let unreal = |kind: &str, message: &str, stack: &str| {
+        format!("<FGenericCrashContext><RuntimeProperties><IsEnsure>false</IsEnsure><CrashType>{kind}</CrashType><ErrorMessage>{message}</ErrorMessage><ExecutableName>Squad-Win64-Shipping</ExecutableName><MemoryStats.bIsOOM>0</MemoryStats.bIsOOM><CallStack></CallStack><PCallStack>{stack}</PCallStack></RuntimeProperties></FGenericCrashContext>")
+    };
+    let of = |kind: &str, message: &str, stack: &str| crash::parse_unreal(&unreal(kind, message, stack), 1).unwrap();
+    let game_only = "\nSquad-Win64-Shipping 0x00007ff68de80000 + 750f1e0 \nSquad-Win64-Shipping 0x00007ff68de80000 + 13727ad \nntdll                  0x00000000c4560000 + 8c40c";
+    let timeout = of("Assert", "LowLevelFatalError [File:Unknown] [Line: 1157] \nGameThread timed out waiting for RenderThread after 120.00 secs", game_only);
+    assert_eq!((timeout.stack.join(" ").as_str(), what(&timeout)), ("squad-win64-shipping ntdll", "Oyun dondu ve kapandı"));
+    assert_eq!(what(&of("Hang", "Hang detected on GameThread:\n0x00007ff69538f1e0 x!UnknownFunction []", game_only)), "Oyun dondu ve kapandı");
+    assert_eq!(what(&of("Crash", "Unhandled Exception: EXCEPTION_ACCESS_VIOLATION reading address 0x0", "\nnvngx_dlssg 0x1 + 2\nntdll 0x1 + 2")), "DLSS, FSR ya da XeSS dosyası çöktü");
+    assert_eq!(what(&of("GPUCrash", "Unreal Engine is exiting due to D3D device being lost. (Error: 0x887A0006 - &apos;HUNG&apos;)", game_only)), "Ekran kartı yanıt vermeyi kesti");
+    assert_eq!(what(&of("Assert", "Out of video memory trying to allocate a rendering resource", game_only)), "Ekran kartının belleği yetmedi");
+    assert_eq!(what(&of("Crash", "Unhandled Exception: EXCEPTION_ACCESS_VIOLATION", game_only)), "Çökme oyunun kendi içinde oldu");
+    assert!(crash::parse_unreal(&unreal("Ensure", "x", "").replace("false", "true"), 1).is_none(), "the game went on");
+
+    // A report counts only for the game whose program wrote it.
+    let (root, local) = (t.0.join("game"), t.0.join("local"));
+    put(root.join(r"Squad\Binaries\Win64\Squad-Win64-Shipping.exe"), "x");
+    fs::create_dir_all(root.join("Other")).unwrap();
+    put(local.join(r"Squad\Saved\Crashes\UECC-1\CrashContext.runtime-xml"), &unreal("Crash", "one", game_only));
+    put(local.join(r"Other\Saved\Crashes\UECC-1\CrashContext.runtime-xml"), &unreal("Crash", "two", game_only));
+    let exe = root.join(r"Squad\Binaries\Win64\Squad-Win64-Shipping.exe");
+    assert_eq!(scanner::inspect_exe(&exe).unwrap().root, exe.parent().unwrap());
+    fs::create_dir_all(root.join("Engine")).unwrap();
+    let added = scanner::inspect_exe(&exe).unwrap();
+    assert_eq!((added.name.as_str(), &added.root, &added.exe), ("game", &root, &exe), "a program added by hand");
+    let reports = crash::unreal_reports(&root, &local);
+    assert_eq!(reports.iter().map(|c| c.message.as_str()).collect::<Vec<_>>(), ["one"]);
+    assert!(reports[0].time + 60 > system::now());
+
+    put(root.join(r"Game_Data\app.info"), "Company\nProduct\n");
+    put(t.0.join(r"temp\Company\Product\Crashes\Crash_1\error.log"), "Unity Player [version: 2022.3]\n\nUnityPlayer.dll caused an Access Violation (0xc0000005)\n  in module nvwgf2umx.dll at 0033:97b1a2d0.\n");
+    let unity = crash::unity_reports(&root, &t.0.join("temp"));
+    assert_eq!((unity[0].module.as_str(), unity[0].code.as_str(), what(&unity[0])), ("nvwgf2umx.dll", "c0000005", "Ekran kartı sürücüsü çöktü"));
+
+    // Windows' record and the game's own report of one crash become one entry; two records stay two.
+    let record = |time, module: &str| crash::Crash { time, module: module.into(), ..crash::Crash::default() };
+    let report = crash::Crash { time: 1050, message: "words".into(), ..crash::Crash::default() };
+    let merged = crash::merge(vec![record(500, "b.dll"), record(1000, "a.dll"), record(900, "c.dll"), report, record(450, "b.dll")]);
+    assert_eq!(merged.iter().map(|c| (c.time, c.module.as_str(), c.message.as_str())).collect::<Vec<_>>(), [(1050, "a.dll", "words"), (900, "c.dll", ""), (500, "b.dll", ""), (450, "b.dll", "")]);
+}
+
+#[test]
+fn backs_up_and_restores_saves() {
+    let t = Temp::new("saves");
+    let list = r#"Other Game:
+  files:
+    "<base>/wrong":
+      tags:
+        - save
+  steam:
+    id: 111
+"Some: Game":
+  files:
+    "<winDocuments>/Some Game/<storeUserId>/*.sav":
+      tags:
+        - save
+      when:
+        - os: windows
+    "<home>/.config/some":
+      tags:
+        - save
+      when:
+        - os: linux
+    <base>/settings.ini:
+      tags:
+        - config
+    <base>/saves:
+      tags:
+        - config
+        - save
+  installDir:
+    Some Game: {}
+  steam:
+    id: 222
+"#;
+    let wanted = vec!["<winDocuments>/Some Game/<storeUserId>/*.sav".to_string(), "<base>/saves".to_string()];
+    assert_eq!(care::save_patterns(list, "222", "another name"), wanted);
+    assert_eq!(care::save_patterns(list, "", "some game"), wanted);
+    assert!(care::save_patterns(list, "999", "Unknown").is_empty());
+
+    let (base, documents) = (t.0.join("game"), t.0.join("documents"));
+    put(documents.join(r"Some Game\7656\a.sav"), "save a");
+    put(documents.join(r"Some Game\7656\a.log"), "log");
+    put(base.join(r"saves\slot\1.dat"), "slot");
+    let places = care::Places { base: base.clone(), store_root: PathBuf::new(), home: t.0.join("home"), documents: documents.clone(), steam_id: String::new() };
+    let files = care::save_files(&places, &wanted);
+    assert_eq!(files.len(), 2);
+    for vague in ["<winDocuments>", "<home>/", "<home>/*", "<home>/AppData", "<base>/**", "<winDocuments>/../x", "<unknown>/x", "C:/Windows"] {
+        assert!(places.find(vague).is_empty(), "{vague}");
+    }
+
+    let backups = care::backup_dir(&documents, "Some: Game");
+    care::back_up(&files, &backups, "2026-01-01 10-00-00").unwrap();
+    assert_eq!(care::backups(&backups), ["2026-01-01 10-00-00"]);
+    put(documents.join(r"Some Game\7656\a.sav"), "broken");
+    put(documents.join(r"Some Game\7656\b.sav"), "newer slot");
+    fs::remove_dir_all(base.join("saves")).unwrap();
+    assert_eq!(care::restore(&backups.join("2026-01-01 10-00-00"), &places).unwrap(), 2);
+    assert_eq!((read(documents.join(r"Some Game\7656\a.sav")), read(base.join(r"saves\slot\1.dat"))), ("save a".into(), "slot".into()));
+    assert!(documents.join(r"Some Game\7656\b.sav").exists(), "does not delete saves");
+    put(backups.join(r"evil\C\Windows\x.txt"), "x");
+    assert!(care::restore(&backups.join("evil"), &places).is_err(), "never writes outside the places for saves");
+}
+
+#[test]
+fn profiles_graphics_choice_and_measurements() {
+    let t = Temp::new("play");
+    let (file, exe, other) = (t.0.join("profiles.txt"), Path::new(r"C:\Games\A.exe"), Path::new(r"C:\Games\B.exe"));
+    let profile = play::Profile { power: true, hdr: false, rate: 144 };
+    play::save_profile(&file, exe, profile).unwrap();
+    play::save_profile(&file, other, play::Profile { hdr: true, ..play::Profile::default() }).unwrap();
+    assert_eq!(play::load_profile(&file, Path::new(r"c:\games\a.EXE")), profile);
+    play::save_profile(&file, exe, play::Profile::default()).unwrap();
+    assert!(play::load_profile(&file, exe) == play::Profile::default() && play::load_profile(&file, other).hdr);
+
+    assert_eq!(play::with_gpu_choice("SwapEffectUpgradeEnable=1;GpuPreference=1;", 2), "SwapEffectUpgradeEnable=1;GpuPreference=2;");
+    assert_eq!(play::with_gpu_choice("GpuPreference=2;", 0), "");
+
+    let mut csv = String::from("Application,ProcessID,MsBetweenPresents,MsBetweenDisplayChange\n");
+    (0..980).for_each(|_| csv += "a.exe,1,5.0,10.0\n");
+    (0..20).for_each(|_| csv += "a.exe,1,5.0,40.0\n");
+    csv += "a.exe,1,5.0,NA\n";
+    let (average, low) = play::parse_frames(&csv).unwrap();
+    assert!((average - 1000.0 / 10.6).abs() < 0.01 && (low - 25.0).abs() < 0.01, "{average} {low}");
+    assert!((play::parse_frames(&csv.replace("DisplayChange", "Nothing")).unwrap().0 - 200.0).abs() < 0.01);
+    let mut two = String::from("SwapChainAddress,MsBetweenDisplayChange\n");
+    (0..200).for_each(|i| two += if i % 4 == 0 { "0x2,40.0\n" } else { "0x1,10.0\n" });
+    assert_eq!(play::parse_frames(&two), Some((100.0, 100.0)), "only the busiest swap chain");
+    assert!(play::parse_frames("a,b\n1,2").is_none() && play::parse_frames("").is_none());
+
+    let m = play::Measurement { time: "2026-12-23 20-00-00".into(), average: 94.3, low: 25.0, code: "OPTI1-0".into() };
+    play::save_measurement(&t.0.join("fps.txt"), exe, &m).unwrap();
+    assert_eq!(play::load_measurements(&t.0.join("fps.txt"), exe), [m]);
+    assert_eq!(play::change(50.0, 100.0), "+100%");
+
+    let json = |url: &str| format!(r#"{{"assets":[{{"name":"PresentMon-2.6.1-x64.exe","digest":"sha256:ab","browser_download_url":"{url}"}}]}}"#);
+    assert!(play::present_mon_asset(&json("https://github.com/GameTechDev/PresentMon/releases/x.exe")).is_some());
+    assert!(play::present_mon_asset(&json("https://example.com/x.exe")).is_none());
+}
+
+#[test]
+fn reads_system_details() {
+    assert_eq!(system::driver_name("32.0.16.2147", true), "621.47");
+    assert_eq!(system::driver_name("31.0.24.1", false), "31.0.24.1");
+    assert_eq!((system::days(1970, 1, 1), system::days(2026, 12, 23), system::days(2024, 2, 29)), (0, 20810, 19782));
+    assert_eq!(system::driver_age("12-1-2026", 20810), Some(22));
+    let folder: Vec<u8> = "XboxGames\0".encode_utf16().flat_map(u16::to_le_bytes).collect();
+    assert_eq!(scanner::gaming_root(&[b"RGBX\x01\0\0\0", &folder[..]].concat()).as_deref(), Some("XboxGames"));
+    assert_eq!(scanner::gaming_root(b"nothing"), None);
+    assert!(care::is_newer("1.10.0", "1.9.3") && !care::is_newer("1.2.0", "1.2.0") && !care::is_newer("x", "1.0.0"));
+    let own = std::env::current_exe().unwrap(); // Windows hides the real version of its own files from older programs
+    assert_eq!((win::file_version(&own).map(|v| [v[0], v[1]]), win::processes().len() > 5, win::memory_gb() > 0), (Some([1, 2]), true, true));
+}
+
+/// Not a check: prints what the app sees on the PC it runs on. Needs the internet. `cargo test on_this_pc -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn on_this_pc() {
+    let games = scanner::scan_all(Path::new("none"));
+    for g in &games {
+        println!("{} | {} | {} | {:?} | {} | {:?}", g.name, g.store, g.launch, g.last_played, system::size_text(g.size), libraries::list(g).iter().map(|l| (l.label, l.version)).collect::<Vec<_>>());
+    }
+    for c in system::check_all(&games) {
+        println!("{:?} {}: {}", c.level, c.title, c.text);
+    }
+    println!("shaders {}", system::size_text(system::shader_cache_size()));
+
+    let removed = Game { root: r"C:\Program Files (x86)\Steam\steamapps\common\Black Myth Wukong Benchmark Tool".into(), ..Game::default() };
+    for g in games.iter().chain([&removed]) {
+        let found = crash::find(g).unwrap();
+        println!("{} crashes in {}", found.len(), g.root.display());
+        found.iter().take(3).for_each(|c| println!("    {} {:?} | {}", win::local_text(c.time), crash::explain(c, None), crash::evidence(c)));
+    }
+    let list = care::save_list(&std::env::temp_dir().join("optiapp-saves.yaml")).unwrap();
+    for g in &games {
+        let patterns = care::save_patterns(&list, &g.steam_id, &g.name);
+        println!("{} {patterns:?} {} files", g.name, care::save_files(&care::Places::of(g), &patterns).len());
+    }
+    println!("plan {:x?} new app {:?}", win::power_plan(), care::new_app_version());
 }

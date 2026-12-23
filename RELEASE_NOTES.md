@@ -1,18 +1,24 @@
 I love using OptiScaler, but installing it by hand in every game is a chore. So I designed a small app that does it for you.
 
-**New in 1.1**
-- Change OptiScaler settings from the app, without opening the game: upscaler, image quality, DLSS model, frame generation, sharpness, FPS limit, V-Sync and FPS display.
-- Apply one game's settings to all your other games, or reset them.
-- Start a game from the app, and search your games.
-- The whole app is rewritten in Rust. Games you set up with 1.0 keep working and can be updated or removed as before.
+**New in 1.2**
+- **Automatic crash analysis:** when a game closes with a crash, the app finds the report and explains the likely cause.
+- **DLSS, FSR and XeSS files:** update a game's own files to the newest official version, or restore the originals.
+- **FPS test:** average FPS and 1% low, compared with your earlier results.
+- **Per-game profile:** high performance power plan, HDR, refresh rate and graphics card.
+- **Saves:** back up and restore saved games.
+- **PC check** with shader cache cleaning.
+- Presets, a code to share your settings, favorites, hidden games, an icon next to the clock and a notice when a new OptiApp is out.
+- Finds Xbox, EA, Ubisoft and Battle.net games too, and shows each game's size and when you last played it.
+- Warns you before installing when another mod already uses a load name.
 
 - OptiApp uses [OptiScaler](https://github.com/optiscaler/OptiScaler) and does not change it. It downloads the official files and puts them in your game's folder, so you get the same performance as with a manual install.
 - AI was used to make this app.
 - OptiApp is unofficial. The OptiScaler team does not make or support it.
 
 **Features**
-- Finds your Steam, Epic and GOG games. You can add other games yourself.
+- Finds your Steam, Epic, GOG, Xbox, EA, Ubisoft and Battle.net games. You can add other games yourself.
 - Installs, updates and removes OptiScaler with one click.
+- Changes each game's main OptiScaler settings without opening the game.
 - Shows whether a game has DLSS, FSR, XeSS or frame generation files, and warns you when none are found.
 - Warns you when it finds an anti-cheat in a game.
 - Lets you use any key you like to open the OptiScaler menu, except a few that OptiScaler or the app needs.
@@ -28,7 +34,7 @@ I love using OptiScaler, but installing it by hand in every game is a chore. So 
 - Do not use it in online games. Anti-cheat software may ban your account.
 - The app is not signed yet, so Windows may show a "Windows protected your PC" warning. It is built by GitHub from the source code in this repository.
 - **Only tested on Windows 11 (64-bit).**
-- Version 1.0 was tested with the Black Myth: Wukong Benchmark Tool on an RTX 3080. The new settings in 1.1 have not been tried in a real game yet. If one causes a problem, press **Reset to defaults**.
+- Version 1.0 was tested with the Black Myth: Wukong Benchmark Tool on an RTX 3080. The features added in 1.1 and 1.2 were tested with small test programs, not with real games yet. EA, Ubisoft and Battle.net support has not been tried with an installed game.
 
 ---
 
@@ -36,19 +42,25 @@ I love using OptiScaler, but installing it by hand in every game is a chore. So 
 
 OptiScaler'ı severek kullanıyorum ama her oyuna elle kurmak çok uğraştırıcı. Ben de bunu senin yerine yapan küçük bir uygulama tasarladım.
 
-**1.1 ile gelenler**
-- OptiScaler ayarlarını oyunu açmadan uygulamadan değiştir: görüntü ölçekleyici, görüntü kalitesi, DLSS modeli, kare üretimi, keskinlik, FPS sınırı, V-Sync ve FPS göstergesi.
-- Bir oyunun ayarlarını diğer bütün oyunlarına uygula ya da varsayılana döndür.
-- Oyunu uygulamadan başlat, listede oyun ara.
-- Uygulamanın tamamı Rust ile yeniden yazıldı. 1.0 ile kurduğun oyunlar çalışmaya devam eder, eskisi gibi güncellenip kaldırılabilir.
+**1.2 ile gelenler**
+- **Otomatik çökme analizi:** Oyun çökerek kapanınca uygulama raporu bulur ve olası nedeni açıklar.
+- **DLSS, FSR ve XeSS dosyaları:** Oyunun kendi dosyalarını en yeni resmî sürüme güncelle ya da eskisini geri yükle.
+- **FPS ölçümü:** Ortalama FPS ve %1 düşük, önceki sonuçlarınla karşılaştırmalı.
+- **Oyuna özel profil:** yüksek performans güç planı, HDR, ekran hızı ve ekran kartı.
+- **Kayıtlar:** Oyun kayıtlarını yedekle ve geri yükle.
+- **Bilgisayar kontrolü** ve shader önbelleği temizleme.
+- Hazır ayarlar, ayar paylaşma kodu, favoriler, oyun gizleme, saatin yanında simge ve yeni OptiApp çıkınca haber.
+- Xbox, EA, Ubisoft ve Battle.net oyunlarını da bulur; oyunların boyutunu ve en son ne zaman oynandığını gösterir.
+- Yükleme adını başka bir mod kullanıyorsa kurmadan önce uyarır.
 
 - OptiApp, [OptiScaler](https://github.com/optiscaler/OptiScaler) teknolojisini kullanır ve onda hiçbir değişiklik yapmaz. Resmî dosyaları indirip oyunun klasörüne koyar, yani elle kurulumla aynı performansı alırsın.
 - Yapımında yapay zekâ kullanılmıştır.
 - OptiApp resmî değildir. OptiScaler ekibi yapmıyor ve desteklemiyor.
 
 **Özellikler**
-- Steam, Epic ve GOG oyunlarını bulur. Diğer oyunları kendin ekleyebilirsin.
+- Steam, Epic, GOG, Xbox, EA, Ubisoft ve Battle.net oyunlarını bulur. Diğer oyunları kendin ekleyebilirsin.
 - OptiScaler'ı tek tıkla kurar, günceller ve kaldırır.
+- Her oyunun başlıca OptiScaler ayarlarını oyunu açmadan değiştirir.
 - Oyunda DLSS, FSR, XeSS veya kare üretimi dosyası olup olmadığını gösterir, hiçbiri yoksa uyarır.
 - Oyunda hile koruması bulursa uyarır.
 - OptiScaler menüsünü istediğin tuşla açmanı sağlar (OptiScaler'ın veya uygulamanın kullandığı birkaç tuş hariç).
@@ -64,4 +76,4 @@ OptiScaler'ı severek kullanıyorum ama her oyuna elle kurmak çok uğraştırı
 - Online oyunlarda kullanma. Hile koruması hesabını banlayabilir.
 - Uygulama henüz imzalı değil, bu yüzden Windows "Windows bilgisayarınızı korudu" uyarısı gösterebilir. Dosyayı GitHub, bu depodaki kaynak koddan derler.
 - **Yalnızca Windows 11'de (64 bit) test edildi.**
-- 1.0 sürümü Black Myth: Wukong Benchmark Tool ile RTX 3080'de denendi. 1.1 ile gelen ayarlar henüz gerçek bir oyunda denenmedi. Biri sorun çıkarırsa **Varsayılana dön**'e bas.
+- 1.0 sürümü Black Myth: Wukong Benchmark Tool ile RTX 3080'de denendi. 1.1 ve 1.2 ile gelen özellikler gerçek oyunlarda değil, küçük test programlarıyla denendi. EA, Ubisoft ve Battle.net desteği kurulu bir oyunla denenmedi.
