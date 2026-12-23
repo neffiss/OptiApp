@@ -16,6 +16,10 @@ OptiApp'i OptiScaler ekibi yapmıyor ve desteklemiyor. OptiApp sorunlarını onl
 
 ![Çökme analizi](docs/tr/crash.png)
 
+![Bilgisayar kontrolü](docs/tr/pc.png)
+
+![Uygulamanın ayarları](docs/tr/app.png)
+
 Görüntülerdeki "Demo Game" küçük bir test programıdır.
 
 ## Neler yapar

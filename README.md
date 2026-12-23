@@ -16,6 +16,10 @@ OptiApp is not made or supported by the OptiScaler team. Please report OptiApp p
 
 ![Crash analysis](docs/en/crash.png)
 
+![PC check](docs/en/pc.png)
+
+![Settings of the app](docs/en/app.png)
+
 "Demo Game" in the pictures is a small test program.
 
 ## What it does
