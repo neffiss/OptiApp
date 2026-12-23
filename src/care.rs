@@ -115,6 +115,8 @@ impl Places {
 
     fn known(&self) -> [(&'static str, PathBuf); 9] {
         let app_data = |name| self.home.join("AppData").join(name);
+        // Windows tells where these are; a game's own drive on Linux always has them in the same place.
+        let shared = |name: &str, usual: PathBuf| std::env::var_os(name).map_or(usual, PathBuf::from);
         let drive = self.home.ancestors().nth(2).unwrap_or(Path::new(""));
         [
             ("<base>", self.base.clone()),
@@ -124,8 +126,8 @@ impl Places {
             ("<winAppData>", app_data("Roaming")),
             ("<winLocalAppData>", app_data("Local")),
             ("<winLocalAppDataLow>", app_data("LocalLow")),
-            ("<winProgramData>", drive.join("ProgramData")),
-            ("<winPublic>", drive.join("Users").join("Public")),
+            ("<winProgramData>", shared("ProgramData", drive.join("ProgramData"))),
+            ("<winPublic>", shared("PUBLIC", self.home.with_file_name("Public"))),
         ]
     }
 

@@ -683,6 +683,11 @@ fn finds_games_on_linux() {
     assert_eq!(shown, [("An Epic Game", "Epic", "heroic://launch/legendary/Quail"), ("A GOG Game", "GOG", "heroic://launch/gog/12")]);
     let user = win::user_folder(games[0].prefix.as_deref()).unwrap();
     assert!(user.ends_with("prefix/pfx/drive_c/users/steamuser") && games[1].prefix.is_none());
+    let drive = t.0.join("prefix/pfx/drive_c");
+    for (pattern, file) in [("<winPublic>/Save/*.sav", "users/Public/save/a.sav"), ("<winProgramData>/Save/b.sav", "ProgramData/Save/B.sav"), ("<winAppData>/G/c.sav", "users/steamuser/AppData/Roaming/G/c.sav")] {
+        put(drive.join(file), "save");
+        assert_eq!(care::Places::of(&games[0]).find(pattern), [drive.join(file)], "in any spelling");
+    }
 
     // The game spells the file differently: it is replaced, not doubled, and comes back as it was.
     let (files, bin) = (t.0.join("package"), t.0.join("bin"));

@@ -1,6 +1,6 @@
 //! Replaces a game's own DLSS, FSR and XeSS files with the newest ones from NVIDIA, AMD and Intel, and puts the old ones back.
 //! The files come straight from the makers' public repositories and must carry a valid signature.
-use crate::core::installer::{created_or_replaced, hash, with_suffix, inside};
+use crate::core::installer::{created_or_replaced, hash, inside, with_suffix};
 use crate::core::{Game, Result, download, fetch, lower};
 use crate::strings::{t, tf};
 use crate::{version, win};
