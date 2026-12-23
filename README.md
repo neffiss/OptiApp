@@ -4,6 +4,8 @@
 
 OptiApp is an unofficial Windows manager for [OptiScaler](https://github.com/optiscaler/OptiScaler). It installs, updates and removes OptiScaler in your games, so you don't have to copy files by hand.
 
+I love using OptiScaler, but installing it by hand in every game is a chore, so I designed this small app. It does not change OptiScaler in any way: it downloads the official files and puts them in your game's folder, so you get the same performance as with a manual install. AI was used to make this app.
+
 OptiApp is not made or supported by the OptiScaler team. Please report OptiApp problems here, not to them.
 
 ## What it does
@@ -23,13 +25,13 @@ OptiApp is not made or supported by the OptiScaler team. Please report OptiApp p
 
 Windows 11, 64-bit. Windows 10 is untested.
 
-Download `OptiApp.exe` from the Releases page and run it. There is no installer.
+Download `OptiApp.exe` from the [Releases page](https://github.com/neffiss/OptiApp/releases/latest) and run it. There is no installer. The app is not signed yet, so Windows may show a "Windows protected your PC" warning.
 
 To uninstall, first use **Remove** on each game where you installed OptiScaler. Then delete `OptiApp.exe` and the folder `%LOCALAPPDATA%\OptiApp`.
 
 ## Changes it makes to your PC
 
-OptiApp only writes to the folder of a game when you press Install, Update or Remove, and to `%LOCALAPPDATA%\OptiApp`, where it keeps your language, the games you added and the downloaded OptiScaler package. It lists the files it installed in `OptiApp.manifest` in the game's folder.
+OptiApp only writes to the folder of a game when you install, update or remove OptiScaler or change the menu key, and to `%LOCALAPPDATA%\OptiApp`, where it keeps your language, your menu key, the games you added and the downloaded OptiScaler package. It lists the files it installed in `OptiApp.manifest` in the game's folder.
 
 ## Build
 
@@ -45,8 +47,8 @@ OptiApp does not collect or send any information about you, your PC or your game
 
 It downloads the following from GitHub. As with any download, GitHub sees your IP address; see the [GitHub privacy statement](https://docs.github.com/site-policy/privacy-policies/github-privacy-statement).
 
-- At startup: the number of the latest OptiScaler version.
-- At startup, at most once a day: the public anti-cheat list of [AreWeAntiCheatYet](https://github.com/AreWeAntiCheatYet/AreWeAntiCheatYet). The whole list is downloaded and compared on your PC.
+- At startup and when you press Refresh: the number of the latest OptiScaler version.
+- At startup or when you press Refresh, at most once a day: the public anti-cheat list of [AreWeAntiCheatYet](https://github.com/AreWeAntiCheatYet/AreWeAntiCheatYet). The whole list is downloaded and compared on your PC.
 - When you install or update: the OptiScaler package.
 
 ## Code signing policy

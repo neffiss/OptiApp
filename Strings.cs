@@ -17,6 +17,7 @@ public static class L
         // Window.xaml
         { "Oyunların", "Your games" },
         { "Oyun ekle", "Add game" },
+        { "Yenile", "Refresh" },
         { "Dil", "Language" },
         { "OptiScaler ile online oynarsan hesabın banlanabilir. Yalnızca çevrimdışı ve hile koruması kapalıyken kullan.",
           "Playing online with OptiScaler can get your account banned. Only use it offline with the anti-cheat turned off." },

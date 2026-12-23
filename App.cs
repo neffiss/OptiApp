@@ -111,7 +111,14 @@ class App
             DwmSetWindowAttribute(hwnd, 35, ref caption, 4);
         };
         window.Closing += (s, e) => { if (busy && answer == null) { e.Cancel = true; status.Text = L.T("İşlem sürüyor, bitince kapatabilirsin."); } };
-        window.Loaded += (s, e) => Run(L.T("Oyunlar aranıyor…"), async () =>
+        window.Loaded += (s, e) => Rescan();
+        Get<Button>("Refresh").Click += (s, e) => Rescan();
+    }
+
+    void Rescan()
+    {
+        var selected = Selected == null ? null : Selected.Exe;
+        Run(L.T("Oyunlar aranıyor…"), async () =>
         {
             var found = await Task.Run(() =>
             {
@@ -123,18 +130,18 @@ class App
                 return list;
             });
             games.ItemsSource = found;
-            games.Items.SortDescriptions.Add(new SortDescription("Rank", ListSortDirection.Ascending));
-            games.Items.SortDescriptions.Add(new SortDescription("Name", ListSortDirection.Ascending));
             RefreshGames();
-            games.SelectedIndex = found.Count > 0 ? 0 : -1;
+            games.SelectedItem = found.FirstOrDefault(g => g.Exe == selected) ?? games.Items.Cast<Game>().FirstOrDefault();
+            if (Selected != null) games.ScrollIntoView(Selected);
             return CountText();
         });
-        window.Loaded += (s, e) => CheckForUpdate();
+        CheckForUpdate();
     }
 
     /// Runs beside the game scan, so a slow connection never delays the list.
     async void CheckForUpdate()
     {
+        updateCheckFailed = false;
         try { await Task.Run(() => Package.ReadRelease()); }
         catch (Exception) { updateCheckFailed = true; } // reported in the footer; installing shows the actual error
         if (busy) return; // Run refreshes when it ends
@@ -154,6 +161,9 @@ class App
     /// Items.Refresh() alone keeps the old group headers, so the grouping is rebuilt too.
     void RefreshGames()
     {
+        games.Items.SortDescriptions.Clear();
+        games.Items.SortDescriptions.Add(new SortDescription("Rank", ListSortDirection.Ascending));
+        games.Items.SortDescriptions.Add(new SortDescription("Name", ListSortDirection.Ascending));
         games.Items.GroupDescriptions.Clear();
         games.Items.GroupDescriptions.Add(new System.Windows.Data.PropertyGroupDescription("Group"));
         games.Items.Refresh();

@@ -118,7 +118,11 @@
           </ListBox>
           <TextBlock Text="Oyunların" FontFamily="Segoe UI Variable Display, Segoe UI" FontSize="22" FontWeight="SemiBold" VerticalAlignment="Center"/>
         </DockPanel>
-        <Button x:Name="AddGame" DockPanel.Dock="Bottom" Content="Oyun ekle" Margin="16,10,16,16"/>
+        <Grid DockPanel.Dock="Bottom" Margin="16,10,16,16">
+          <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+          <Button x:Name="AddGame" Content="Oyun ekle" Margin="0,0,4,0"/>
+          <Button x:Name="Refresh" Grid.Column="1" Content="Yenile" Margin="4,0,0,0"/>
+        </Grid>
         <Button x:Name="UpdateAll" DockPanel.Dock="Bottom" Style="{StaticResource Primary}" Padding="12,9" Margin="16,10,16,0" Visibility="Collapsed"/>
         <ListBox x:Name="Games" Margin="10,0,4,0" Background="Transparent" Foreground="#F2F1ED" AutomationProperties.Name="Oyunların">
           <!-- The stock template turns white while disabled. -->

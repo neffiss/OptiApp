@@ -4,6 +4,8 @@
 
 OptiApp, [OptiScaler](https://github.com/optiscaler/OptiScaler) için resmî olmayan bir Windows yöneticisidir. OptiScaler'ı oyunlarına kurar, günceller ve kaldırır; elle dosya kopyalaman gerekmez.
 
+OptiScaler'ı severek kullanıyorum ama her oyuna elle kurmak çok uğraştırıcı, ben de bu küçük uygulamayı tasarladım. OptiScaler'da hiçbir değişiklik yapmaz: resmî dosyaları indirip oyunun klasörüne koyar, yani elle kurulumla aynı performansı alırsın. Yapımında yapay zekâ kullanılmıştır.
+
 OptiApp'i OptiScaler ekibi yapmıyor ve desteklemiyor. OptiApp sorunlarını onlara değil, buraya bildir.
 
 ## Neler yapar
@@ -22,7 +24,7 @@ OptiApp'i OptiScaler ekibi yapmıyor ve desteklemiyor. OptiApp sorunlarını onl
 
 Windows 11, 64 bit. Windows 10'da denenmedi.
 
-Releases sayfasından `OptiApp.exe` dosyasını indirip çalıştır.
+[Releases sayfasından](https://github.com/neffiss/OptiApp/releases/latest) `OptiApp.exe` dosyasını indirip çalıştır. Uygulama henüz imzalı değil, bu yüzden Windows "Windows bilgisayarınızı korudu" uyarısı gösterebilir.
 
 Kaldırmak için önce OptiScaler kurduğun oyunlarda **Kaldır** düğmesini kullan. Sonra `OptiApp.exe` dosyasını ve `%LOCALAPPDATA%\OptiApp` klasörünü sil.
 
