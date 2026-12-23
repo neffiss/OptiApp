@@ -1,0 +1,6 @@
+# Lets the gnullvm toolchain build with nothing but Rust installed. The usual msvc toolchain ignores this.
+[target.x86_64-pc-windows-gnullvm]
+linker = "rust-lld"
+
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"] # no Visual C++ runtime needed on the user's PC

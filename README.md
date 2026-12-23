@@ -17,6 +17,8 @@ OptiApp is not made or supported by the OptiScaler team. Please report OptiApp p
 - Backs up every game file it replaces, and restores them when you remove OptiScaler.
 - Tells you when a new OptiScaler version is out and updates your games without losing your settings.
 - Lets you pick the key that opens the OptiScaler menu, for keyboards without an Insert key.
+- Changes the main OptiScaler settings of each game without opening the game: upscaler, image quality, DLSS model, frame generation, sharpness, FPS limit, V-Sync and FPS display. You can apply them to your other games or reset them.
+- Starts your games and lets you search the list.
 - Works in English and Turkish.
 
 **Do not use OptiScaler in online games.** Anti-cheat software may ban your account. OptiApp cannot detect every anti-cheat.
@@ -31,11 +33,11 @@ To uninstall, first use **Remove** on each game where you installed OptiScaler. 
 
 ## Changes it makes to your PC
 
-OptiApp only writes to the folder of a game when you install, update or remove OptiScaler or change the menu key, and to `%LOCALAPPDATA%\OptiApp`, where it keeps your language, your menu key, the games you added and the downloaded OptiScaler package. It lists the files it installed in `OptiApp.manifest` in the game's folder.
+OptiApp only writes to the folder of a game when you install, update or remove OptiScaler or change its settings or menu key, and to `%LOCALAPPDATA%\OptiApp`, where it keeps your language, your menu key, the games you added and the downloaded OptiScaler package. It lists the files it installed in `OptiApp.manifest` in the game's folder.
 
 ## Build
 
-No tools to install: the script uses the C# compiler that comes with Windows. It runs the tests first.
+OptiApp is written in [Rust](https://rustup.rs), which is all you need to install. The script runs the tests first.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\build.ps1
