@@ -13,6 +13,7 @@ OptiApp'i OptiScaler ekibi yapmıyor ve desteklemiyor. OptiApp sorunlarını onl
 - Oyunda hile koruması varsa uyarır.
 - OptiScaler'ın son kararlı sürümünü resmî GitHub sayfasından indirir ve SHA-256 özetini doğrular.
 - Değiştirdiği her oyun dosyasını yedekler, OptiScaler'ı kaldırınca geri yükler.
+- OptiScaler menüsünü açan tuşu seçtirir; Insert tuşu olmayan klavyeler için.
 - Yeni OptiScaler sürümü çıkınca haber verir ve ayarlarını koruyarak günceller.
 
 **OptiScaler'ı online oyunlarda kullanma.** Hile koruması hesabını banlayabilir. OptiApp her korumayı tespit edemez.

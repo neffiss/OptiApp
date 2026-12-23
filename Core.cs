@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -301,6 +302,32 @@ public static class Installer
     {
         var m = Path.Combine(dir, ManifestName);
         return File.Exists(m) ? File.ReadLines(m).First() : null;
+    }
+
+    public const int InsertKey = 0x2D; // OptiScaler's default; keys are Windows virtual-key codes
+    static readonly Regex MenuKeyLine = new Regex(@"^ShortcutKey[ \t]*=[ \t]*([^\r\n]*)", RegexOptions.Multiline);
+
+    /// Reads "0x77" or "119"; anything else, such as "auto", is the default key.
+    public static int ParseKey(string text)
+    {
+        text = text.Trim();
+        int key;
+        var hex = text.StartsWith("0x", StringComparison.OrdinalIgnoreCase);
+        var ok = int.TryParse(hex ? text.Substring(2) : text, hex ? NumberStyles.AllowHexSpecifier : NumberStyles.None, CultureInfo.InvariantCulture, out key);
+        return ok && key > 0 && key < 0xFF ? key : InsertKey;
+    }
+
+    /// The key that opens OptiScaler's menu in this game.
+    public static int MenuKey(string dir)
+    {
+        var ini = Path.Combine(dir, Ini);
+        return ParseKey(File.Exists(ini) ? MenuKeyLine.Match(File.ReadAllText(ini)).Groups[1].Value : "");
+    }
+
+    public static void SetMenuKey(string dir, int key)
+    {
+        var ini = Path.Combine(dir, Ini);
+        if (File.Exists(ini)) File.WriteAllText(ini, MenuKeyLine.Replace(File.ReadAllText(ini), "ShortcutKey=0x" + key.ToString("X2")));
     }
 
     static IEnumerable<string[]> Entries(string dir)

@@ -14,6 +14,7 @@ OptiApp is not made or supported by the OptiScaler team. Please report OptiApp p
 - Downloads the latest stable OptiScaler from its official GitHub releases and checks its SHA-256 hash.
 - Backs up every game file it replaces, and restores them when you remove OptiScaler.
 - Tells you when a new OptiScaler version is out and updates your games without losing your settings.
+- Lets you pick the key that opens the OptiScaler menu, for keyboards without an Insert key.
 - Works in English and Turkish.
 
 **Do not use OptiScaler in online games.** Anti-cheat software may ban your account. OptiApp cannot detect every anti-cheat.

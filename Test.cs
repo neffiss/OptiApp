@@ -121,6 +121,14 @@ static class Test
             Package.Latest = null;
             Check(Package.Cached(t + @"\cache") == t + @"\cache\v1", "offline: falls back to the downloaded package");
 
+            var key = t + @"\key";
+            Put(key + @"\OptiScaler.ini", "[Menu]\r\n; ShortcutKey=0x08\r\nShortcutKey=auto\r\nFGShortcutKey=auto\r\n");
+            Check(Installer.MenuKey(key) == 0x2D, "default menu key");
+            Installer.SetMenuKey(key, 0x77);
+            Check(Installer.MenuKey(key) == 0x77 && File.ReadAllText(key + @"\OptiScaler.ini")
+                == "[Menu]\r\n; ShortcutKey=0x08\r\nShortcutKey=0x77\r\nFGShortcutKey=auto\r\n", "menu key changes only its own line");
+            Check(Installer.ParseKey("0x0D") == 13 && Installer.ParseKey("119") == 119 && new[] { "", "-1", "0x", "F8", "0xFFFF" }.All(x => Installer.ParseKey(x) == 0x2D), "reads key codes");
+
             using (File.Open(bin + @"\dxgi.dll", FileMode.Open, FileAccess.Read, FileShare.Read))
             {
                 var failed = false;

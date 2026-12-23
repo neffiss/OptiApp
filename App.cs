@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Markup;
 using System.Windows.Media.Animation;
@@ -25,6 +26,7 @@ class App
     static readonly string Data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OptiApp");
     static readonly string ManualList = Path.Combine(Data, "games.txt");
     static readonly string LanguageFile = Path.Combine(Data, "language.txt");
+    static readonly string MenuKeyFile = Path.Combine(Data, "menukey.txt");
 
     // What each file name is in Windows, and when to pick it. Same order as Installer.DllNames.
     static readonly string[] DllHelp =
@@ -40,6 +42,9 @@ class App
 
     readonly Window window;
     readonly ListBox games, dllName;
+    readonly Button menuKeyButton;
+    int menuKey;
+    bool choosingKey;
     readonly TextBlock status;
     readonly ProgressBar progress;
     bool busy;
@@ -67,11 +72,23 @@ class App
         status = Get<TextBlock>("Status");
         progress = Get<ProgressBar>("Progress");
         dllName.ItemsSource = Installer.DllNames;
+        menuKey = Installer.ParseKey(File.Exists(MenuKeyFile) ? File.ReadAllText(MenuKeyFile) : "");
+        menuKeyButton = Get<Button>("MenuKey");
+        menuKeyButton.Click += (s, e) =>
+        {
+            choosingKey = true;
+            menuKeyButton.Focus();
+            ShowMenuKey();
+            status.Text = L.T("Menüyü açacak tuşa bas. Vazgeçmek için Esc'ye bas.");
+        };
+        menuKeyButton.PreviewKeyDown += ChooseKey;
+        menuKeyButton.LostKeyboardFocus += (s, e) => StopChoosingKey();
 
         L.English = File.Exists(LanguageFile) ? File.ReadAllText(LanguageFile) == "en"
             : System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName != "tr";
         CollectTexts(window);
         fixedTexts.ForEach(apply => apply());
+        ShowMenuKey();
         var language = Get<ListBox>("Language");
         language.SelectedIndex = L.English ? 1 : 0;
         language.SelectionChanged += (s, e) => SetLanguage(language.SelectedIndex == 1);
@@ -167,19 +184,86 @@ class App
     void SetLanguage(bool english)
     {
         L.English = english;
+        Save(LanguageFile, english ? "en" : "tr");
+        fixedTexts.ForEach(apply => apply());
+        ShowMenuKey();
+        RefreshGames();
+        ShowDetails();
+        ShowDllInfo();
+        status.Text = CountText();
+    }
+
+    static void Save(string file, string text)
+    {
         try
         {
             Directory.CreateDirectory(Data);
-            File.WriteAllText(LanguageFile, english ? "en" : "tr");
+            File.WriteAllText(file, text);
         }
-        catch (IOException) { } // the switch still works, it just isn't remembered
-        fixedTexts.ForEach(apply => apply());
-        var dll = dllName.SelectedItem;
-        RefreshGames();
-        ShowDetails();
-        dllName.SelectedItem = dll;
-        ShowDllInfo();
+        catch (IOException) { } // the choice still works, it just isn't remembered
+    }
+
+    [DllImport("user32.dll")]
+    static extern uint MapVirtualKey(uint code, uint mapType);
+
+    /// What is printed on the key in the user's keyboard layout, or the key's English name.
+    static string KeyName(int code)
+    {
+        var letter = (char)(MapVirtualKey((uint)code, 2) & 0x7FFF); // the top bit marks accent keys
+        var isNumpad = code >= 0x60 && code <= 0x6F;
+        if (letter > ' ' && !isNumpad) return char.ToUpper(letter).ToString();
+        switch (code)
+        {
+            case 0x08: return "Backspace";
+            case 0x0D: return "Enter";
+            case 0x14: return "Caps Lock";
+            default: return KeyInterop.KeyFromVirtualKey(code).ToString();
+        }
+    }
+
+    void ShowMenuKey()
+    {
+        menuKeyButton.Content = choosingKey ? L.T("Bir tuşa bas…") : L.T("{0} (değiştir)", KeyName(menuKey));
+    }
+
+    void StopChoosingKey()
+    {
+        if (!choosingKey) return;
+        choosingKey = false;
+        ShowMenuKey();
         status.Text = CountText();
+    }
+
+    void ChooseKey(object sender, KeyEventArgs e)
+    {
+        if (!choosingKey) return;
+        e.Handled = true;
+        if (e.IsRepeat) return; // the Enter that pressed the button may still be held down
+        var key = e.Key == Key.System ? e.SystemKey : e.Key == Key.DeadCharProcessed ? e.DeadCharProcessedKey : e.Key == Key.ImeProcessed ? e.ImeProcessedKey : e.Key;
+        if (key == Key.Escape) { StopChoosingKey(); return; }
+        var code = KeyInterop.VirtualKeyFromKey(key);
+        if (code == 0 || (key >= Key.LeftShift && key <= Key.RightAlt) || key == Key.LWin || key == Key.RWin) return; // keep waiting
+        if (key == Key.End || key == Key.PageUp || key == Key.PageDown)
+        {
+            status.Text = L.T("{0} tuşunu OptiScaler başka bir iş için kullanıyor. Başka bir tuşa bas.", KeyName(code));
+            return;
+        }
+        choosingKey = false;
+        SetMenuKey(code);
+        ShowMenuKey();
+    }
+
+    /// The key belongs to the keyboard, not to one game, so it applies to every installed game and to later installs.
+    void SetMenuKey(int key)
+    {
+        menuKey = key;
+        Save(MenuKeyFile, "0x" + key.ToString("X2"));
+        Run(L.T("Menü tuşu ayarlanıyor…"), async () =>
+        {
+            var dirs = games.Items.Cast<Game>().Where(g => g.Installed != null).Select(g => g.Dir).ToList();
+            await Task.Run(() => dirs.ForEach(dir => Installer.SetMenuKey(dir, key)));
+            return L.T("Menü tuşu: {0}. Oyun açıksa yeniden başlat.", KeyName(key));
+        });
     }
 
     void ShowDllInfo()
@@ -292,6 +376,7 @@ class App
         Get<UIElement>("Details").Visibility = g == null ? Visibility.Hidden : Visibility.Visible;
         if (g == null) return;
         var installed = g.Installed;
+        var changed = g != shown;
         ShowHero(g);
         foreach (var tech in new[] { "DLSS", "FSR", "XeSS" }) Chip(tech, g.Upscalers.Contains(tech));
         Chip("FG", g.FrameGen.Count > 0);
@@ -299,7 +384,7 @@ class App
         Get<TextBlock>("Support").Text = g.Outdated
             ? L.T("OptiScaler {0} kurulu, yeni sürüm {1} çıktı. Güncellerken ayarların korunur.", installed, Package.Latest)
             : installed != null
-            ? L.T("OptiScaler {0} kurulu. Oyunda Insert tuşuyla menüyü aç.", installed)
+            ? L.T("OptiScaler {0} kurulu. Oyunda {1} tuşuyla menüyü aç.", installed, KeyName(Installer.MenuKey(g.Dir)))
             : L.T("Oyunda bulunan: {0}. OptiScaler kurulabilir.", string.Join(", ", g.Upscalers.Concat(g.FrameGen)));
         var supported = g.Upscalers.Count > 0;
         Show("Support", installed != null || supported);
@@ -316,7 +401,8 @@ class App
         Get<Button>("Install").Content = g.Outdated ? L.T("{0} sürümüne güncelle", Package.Latest) : installed != null ? L.T("Yeniden kur") : supported ? L.T("OptiScaler'ı kur") : L.T("Yine de kur");
         Get<Button>("Install").Style = (Style)window.FindResource(supported || installed != null ? "Primary" : "Secondary");
         Get<Button>("Remove").Visibility = installed != null ? Visibility.Visible : Visibility.Collapsed;
-        dllName.SelectedItem = installed == null ? Installer.DllNames[0] : Installer.InstalledDll(g.Dir);
+        if (installed != null) dllName.SelectedItem = Installer.InstalledDll(g.Dir);
+        else if (changed) dllName.SelectedItem = Installer.DllNames[0];
     }
 
     string PickExe(string startDir)
@@ -361,6 +447,7 @@ class App
     {
         var g = Selected;
         var dll = (string)dllName.SelectedItem;
+        var key = menuKey;
         Run(L.T("OptiScaler'ın son sürümü alınıyor…"), async () =>
         {
             if (!Installer.IsX64(g.Exe)) throw new InvalidOperationException(L.T("Bu dosya 64 bit bir oyun değil. OptiScaler yalnızca 64 bit oyunlarda çalışır."));
@@ -373,8 +460,13 @@ class App
             var package = await GetPackage();
             var version = Path.GetFileName(package);
             status.Text = L.T("Kuruluyor…");
-            await Task.Run(() => Installer.Install(package, version, g.Dir, dll));
-            return L.T("{0}: OptiScaler {1} kuruldu. Oyunda Insert tuşuna bas.", g.Name, version);
+            var isNew = g.Installed == null; // an existing install keeps its own settings
+            await Task.Run(() =>
+            {
+                Installer.Install(package, version, g.Dir, dll);
+                if (isNew) Installer.SetMenuKey(g.Dir, key);
+            });
+            return L.T("{0}: OptiScaler {1} kuruldu. Oyunda {2} tuşuna bas.", g.Name, version, KeyName(Installer.MenuKey(g.Dir)));
         });
     }
 

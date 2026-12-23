@@ -250,9 +250,18 @@
 
             <Border Style="{StaticResource Card}">
               <StackPanel>
+                <TextBlock Text="Menü tuşu" FontWeight="SemiBold"/>
+                <TextBlock Foreground="{StaticResource Muted}" FontSize="13" TextWrapping="Wrap" Margin="0,4,0,12"
+                           Text="Oyunda OptiScaler menüsünü açan tuş. Kurulu olan bütün oyunlarda değişir."/>
+                <Button x:Name="MenuKey" HorizontalAlignment="Left" MinWidth="150"/>
+              </StackPanel>
+            </Border>
+
+            <Border Style="{StaticResource Card}">
+              <StackPanel>
                 <TextBlock Text="Yükleme adı" FontWeight="SemiBold"/>
                 <TextBlock Foreground="{StaticResource Muted}" FontSize="13" TextWrapping="Wrap" Margin="0,4,0,12"
-                           Text="OptiScaler, oyunun zaten yüklediği bir Windows dosyasının adını alarak çalışır. Insert tuşu menüyü açmıyorsa başka bir ad dene."/>
+                           Text="OptiScaler, oyunun zaten yüklediği bir Windows dosyasının adını alarak çalışır. Menü oyunda açılmıyorsa başka bir ad dene."/>
                 <ListBox x:Name="DllName" Foreground="#F2F1ED" ItemContainerStyle="{StaticResource Pill}" AutomationProperties.Name="Yükleme adı">
                   <ListBox.Template><ControlTemplate TargetType="ListBox"><ItemsPresenter/></ControlTemplate></ListBox.Template>
                   <ListBox.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ListBox.ItemsPanel>
