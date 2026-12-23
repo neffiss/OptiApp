@@ -1,8 +1,8 @@
-# OptiApp
+# OptiApp: OptiScaler installer and manager for Windows
 
 [Türkçe](README.tr.md)
 
-OptiApp is an unofficial Windows manager for [OptiScaler](https://github.com/optiscaler/OptiScaler). It installs, updates and removes OptiScaler in your games, so you don't have to copy files by hand.
+OptiApp is an unofficial Windows manager for [OptiScaler](https://github.com/optiscaler/OptiScaler). It installs, updates and removes OptiScaler in your games, so you don't have to copy files by hand. OptiScaler lets a game with DLSS, FSR or XeSS use another upscaler, for example FSR 4 or XeSS instead of DLSS on AMD and Intel graphics cards, and can add frame generation (FG).
 
 I love using OptiScaler, but installing it by hand in every game is a chore, so I designed this small app. It does not change OptiScaler in any way: it downloads the official files and puts them in your game's folder, so you get the same performance as with a manual install. AI was used to make this app.
 

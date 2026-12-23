@@ -1,8 +1,8 @@
-# OptiApp
+# OptiApp: Windows için OptiScaler kurucu ve yönetici
 
 [English](README.md)
 
-OptiApp, [OptiScaler](https://github.com/optiscaler/OptiScaler) için resmî olmayan bir Windows yöneticisidir. OptiScaler'ı oyunlarına kurar, günceller ve kaldırır; elle dosya kopyalaman gerekmez.
+OptiApp, [OptiScaler](https://github.com/optiscaler/OptiScaler) için resmî olmayan bir Windows yöneticisidir. OptiScaler'ı oyunlarına kurar, günceller ve kaldırır; elle dosya kopyalaman gerekmez. OptiScaler; DLSS, FSR ya da XeSS destekleyen bir oyunda başka bir görüntü ölçekleyici kullanmanı sağlar, örneğin AMD ve Intel ekran kartlarında DLSS yerine FSR 4 ya da XeSS. Kare üretimi (FG) de ekleyebilir.
 
 OptiScaler'ı severek kullanıyorum ama her oyuna elle kurmak çok uğraştırıcı, ben de bu küçük uygulamayı tasarladım. OptiScaler'da hiçbir değişiklik yapmaz: resmî dosyaları indirip oyunun klasörüne koyar, yani elle kurulumla aynı performansı alırsın. Yapımında yapay zekâ kullanılmıştır.
 
