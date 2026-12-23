@@ -8,6 +8,16 @@ I love using OptiScaler, but installing it by hand in every game is a chore, so 
 
 OptiApp is not made or supported by the OptiScaler team. Please report OptiApp problems here, not to them.
 
+![Your games as a wall of covers](docs/en/library.png)
+
+![The page of one game](docs/en/game.png)
+
+![OptiScaler presets and settings of a game](docs/en/settings.png)
+
+![Crash analysis](docs/en/crash.png)
+
+"Demo Game" in the pictures is a small test program.
+
 ## What it does
 
 - Finds your Steam, Epic, GOG, Xbox, EA, Ubisoft and Battle.net games. You can add other games by choosing their `.exe` file.
@@ -19,7 +29,7 @@ OptiApp is not made or supported by the OptiScaler team. Please report OptiApp p
 - Lets you pick the key that opens the OptiScaler menu, for keyboards without an Insert key.
 - Changes the main OptiScaler settings of each game without opening the game: upscaler, image quality, DLSS model, frame generation, sharpness, FPS limit, V-Sync and FPS display. You can apply them to your other games or reset them.
 - Has presets for those settings, and a short code to share them with a friend.
-- Starts your games, also from the icon next to the clock. You can search the list, mark favorites and hide games.
+- Starts your games, also from the icon next to the clock. You can search and filter your games, mark favorites and hide games.
 - Works in English and Turkish.
 
 It also helps with things that have nothing to do with OptiScaler:
@@ -39,7 +49,7 @@ It also helps with things that have nothing to do with OptiScaler:
 
 Download `OptiApp.exe` from the [Releases page](https://github.com/neffiss/OptiApp/releases/latest) and run it. There is no installer. The app is not signed yet, so Windows may show a "Windows protected your PC" warning.
 
-To uninstall, first use **Remove** on each game where you installed OptiScaler. If you updated DLSS, FSR or XeSS files, restore them first too. Then delete `OptiApp.exe` and the folder `%LOCALAPPDATA%\OptiApp`. Your save backups stay in `Documents\OptiApp Saves` until you delete them.
+To uninstall, first use **Remove** on the OptiScaler tab of each game where you installed OptiScaler. If you updated DLSS, FSR or XeSS files, restore them first too. Then delete `OptiApp.exe` and the folder `%LOCALAPPDATA%\OptiApp`. Your save backups stay in `Documents\OptiApp Saves` until you delete them.
 
 ## Changes it makes to your PC
 

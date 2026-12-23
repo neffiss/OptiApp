@@ -8,6 +8,16 @@ OptiScaler'ı severek kullanıyorum ama her oyuna elle kurmak çok uğraştırı
 
 OptiApp'i OptiScaler ekibi yapmıyor ve desteklemiyor. OptiApp sorunlarını onlara değil, buraya bildir.
 
+![Oyunların kapaklarıyla listesi](docs/tr/library.png)
+
+![Bir oyunun sayfası](docs/tr/game.png)
+
+![Bir oyunun OptiScaler ayarları](docs/tr/settings.png)
+
+![Çökme analizi](docs/tr/crash.png)
+
+Görüntülerdeki "Demo Game" küçük bir test programıdır.
+
 ## Neler yapar
 
 - Steam, Epic, GOG, Xbox, EA, Ubisoft ve Battle.net oyunlarını bulur. Diğer oyunları `.exe` dosyasını seçerek ekleyebilirsin.
@@ -18,7 +28,7 @@ OptiApp'i OptiScaler ekibi yapmıyor ve desteklemiyor. OptiApp sorunlarını onl
 - OptiScaler menüsünü açan tuşu seçtirir; Insert tuşu olmayan klavyeler için.
 - Her oyunun başlıca OptiScaler ayarlarını oyunu açmadan değiştirir: görüntü ölçekleyici, görüntü kalitesi, DLSS modeli, kare üretimi, keskinlik, FPS sınırı, V-Sync ve FPS göstergesi. Ayarları diğer oyunlarına uygulayabilir ya da varsayılana döndürebilirsin.
 - Bu ayarlar için hazır seçenekler ve arkadaşınla paylaşabileceğin kısa bir kod sunar.
-- Oyunlarını başlatır, saatin yanındaki simgeden de. Listede arayabilir, favori seçebilir ve oyun gizleyebilirsin.
+- Oyunlarını başlatır, saatin yanındaki simgeden de. Listede arayabilir, filtreleyebilir, favori seçebilir ve oyun gizleyebilirsin.
 - Yeni OptiScaler sürümü çıkınca haber verir ve ayarlarını koruyarak günceller.
 
 OptiScaler dışında da işe yarar:
@@ -38,6 +48,6 @@ OptiScaler dışında da işe yarar:
 
 [Releases sayfasından](https://github.com/neffiss/OptiApp/releases/latest) `OptiApp.exe` dosyasını indirip çalıştır. Uygulama henüz imzalı değil, bu yüzden Windows "Windows bilgisayarınızı korudu" uyarısı gösterebilir.
 
-Kaldırmak için önce OptiScaler kurduğun oyunlarda **Kaldır** düğmesini kullan. DLSS, FSR ya da XeSS dosyalarını güncellediysen onları da geri yükle. Sonra `OptiApp.exe` dosyasını ve `%LOCALAPPDATA%\OptiApp` klasörünü sil. Kayıt yedeklerin sen silene kadar `Belgeler\OptiApp Saves` klasöründe kalır.
+Kaldırmak için önce OptiScaler kurduğun her oyunun OptiScaler sekmesindeki **Kaldır** düğmesini kullan. DLSS, FSR ya da XeSS dosyalarını güncellediysen onları da geri yükle. Sonra `OptiApp.exe` dosyasını ve `%LOCALAPPDATA%\OptiApp` klasörünü sil. Kayıt yedeklerin sen silene kadar `Belgeler\OptiApp Saves` klasöründe kalır.
 
 Gizlilik, kod imzalama ve derleme bilgileri [İngilizce sayfada](README.md).

@@ -1,6 +1,17 @@
 I love using OptiScaler, but installing it by hand in every game is a chore. So I designed a small app that does it for you.
 
+![Your games as a wall of covers](https://raw.githubusercontent.com/neffiss/OptiApp/v1.2.0/docs/en/library.png)
+
+![The page of one game](https://raw.githubusercontent.com/neffiss/OptiApp/v1.2.0/docs/en/game.png)
+
+![OptiScaler presets and settings of a game](https://raw.githubusercontent.com/neffiss/OptiApp/v1.2.0/docs/en/settings.png)
+
+![Crash analysis](https://raw.githubusercontent.com/neffiss/OptiApp/v1.2.0/docs/en/crash.png)
+
+"Demo Game" in the pictures is a small test program.
+
 **New in 1.2**
+- **New look:** your games as a wall of covers with filters and search, and a clear page for each game. It uses less memory than before while you browse.
 - **Automatic crash analysis:** when a game closes with a crash, the app finds the report and explains the likely cause.
 - **DLSS, FSR and XeSS files:** update a game's own files to the newest official version, or restore the originals.
 - **FPS test:** average FPS and 1% low, compared with your earlier results.
@@ -42,7 +53,18 @@ I love using OptiScaler, but installing it by hand in every game is a chore. So 
 
 OptiScaler'ı severek kullanıyorum ama her oyuna elle kurmak çok uğraştırıcı. Ben de bunu senin yerine yapan küçük bir uygulama tasarladım.
 
+![Oyunların kapaklarıyla listesi](https://raw.githubusercontent.com/neffiss/OptiApp/v1.2.0/docs/tr/library.png)
+
+![Bir oyunun sayfası](https://raw.githubusercontent.com/neffiss/OptiApp/v1.2.0/docs/tr/game.png)
+
+![Bir oyunun OptiScaler ayarları](https://raw.githubusercontent.com/neffiss/OptiApp/v1.2.0/docs/tr/settings.png)
+
+![Çökme analizi](https://raw.githubusercontent.com/neffiss/OptiApp/v1.2.0/docs/tr/crash.png)
+
+Görüntülerdeki "Demo Game" küçük bir test programıdır.
+
 **1.2 ile gelenler**
+- **Yeni arayüz:** Oyunların kapaklarıyla dizilir, filtreleyip arayabilirsin; her oyunun düzenli bir sayfası var. Oyunlar arasında gezinirken eskisinden az bellek kullanır.
 - **Otomatik çökme analizi:** Oyun çökerek kapanınca uygulama raporu bulur ve olası nedeni açıklar.
 - **DLSS, FSR ve XeSS dosyaları:** Oyunun kendi dosyalarını en yeni resmî sürüme güncelle ya da eskisini geri yükle.
 - **FPS ölçümü:** Ortalama FPS ve %1 düşük, önceki sonuçlarınla karşılaştırmalı.

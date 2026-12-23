@@ -82,7 +82,7 @@ fn unreal_game(root: &Path) -> PathBuf {
 #[test]
 fn every_text_is_translated() {
     let (mut used, mut literals) = (Vec::new(), Vec::new());
-    for source in [include_str!("main.rs"), include_str!("core.rs"), include_str!("pages.rs"), include_str!("care.rs"), include_str!("crash.rs"), include_str!("libraries.rs"), include_str!("play.rs"), include_str!("system.rs"), include_str!("tray.rs")] {
+    for source in [include_str!("main.rs"), include_str!("core.rs"), include_str!("pages.rs"), include_str!("care.rs"), include_str!("crash.rs"), include_str!("libraries.rs"), include_str!("play.rs"), include_str!("system.rs"), include_str!("tray.rs"), include_str!("widgets.rs")] {
         for line in source.lines().filter(|l| !l.trim_start().starts_with("//")) {
             let mut rest = line;
             while let Some(start) = rest.find('"') {
