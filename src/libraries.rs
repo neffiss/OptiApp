@@ -1,9 +1,9 @@
 //! Replaces a game's own DLSS, FSR and XeSS files with the newest ones from NVIDIA, AMD and Intel, and puts the old ones back.
 //! The files come straight from the makers' public repositories and must carry a valid signature.
-use crate::core::installer::{created_or_replaced, hash, with_suffix};
+use crate::core::installer::{created_or_replaced, hash, with_suffix, inside};
 use crate::core::{Game, Result, download, fetch, lower};
 use crate::strings::{t, tf};
-use crate::win;
+use crate::{version, win};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -86,7 +86,7 @@ pub struct Library {
 pub fn list(game: &Game) -> Vec<Library> {
     let read = |path: &PathBuf| {
         let label = known_as(&file_name(path))?.label;
-        path.exists().then(|| Library { label, version: win::file_version(path), replaced: with_suffix(path, BACKUP).exists(), path: path.clone() })
+        path.exists().then(|| Library { label, version: version::file_version(path), replaced: with_suffix(path, BACKUP).exists(), path: path.clone() })
     };
     game.libraries.iter().filter_map(read).collect()
 }
@@ -126,10 +126,7 @@ fn read_manifest(root: &Path) -> Result<Vec<(String, PathBuf)>> {
     let root = std::path::absolute(root)?;
     let mut records = Vec::new();
     for (hash, file) in text.lines().filter_map(|l| l.split_once('\t')) {
-        let path = std::path::absolute(root.join(file))?; // also resolves ".."
-        if path == root || !path.starts_with(&root) {
-            return Err(tf("Geçersiz kayıt: {0}", &[file]).into());
-        }
+        let path = inside(&root, file).ok_or_else(|| tf("Geçersiz kayıt: {0}", &[file]))?;
         records.push((hash.to_string(), path));
     }
     Ok(records)
@@ -177,7 +174,7 @@ fn updatable(game: &Game) -> Vec<(&'static Known, PathBuf, Version)> {
     let managed = created_or_replaced(game.dir());
     let usable = |path: &PathBuf| {
         let known = known_as(&file_name(path))?;
-        let version = win::file_version(path)?;
+        let version = version::file_version(path)?;
         (!managed.contains(&lower(path)) && version[0] >= known.oldest && path.starts_with(&game.root)).then(|| (known, path.clone(), version))
     };
     game.libraries.iter().filter_map(usable).collect()
@@ -199,7 +196,7 @@ pub fn update(game: &Game, cache: &Path, progress: &dyn Fn(f32)) -> Result<Vec<S
             files.push(get(cache, known.source, &tag, file, progress)?);
         }
         // The loader has its own version numbers, so the part that does the work decides for the old single file.
-        let new = win::file_version(files.get(1).unwrap_or(&files[0])).ok_or(t("Yeni dosyanın sürümü okunamadı."))?;
+        let new = version::file_version(files.get(1).unwrap_or(&files[0])).ok_or(t("Yeni dosyanın sürümü okunamadı."))?;
         let is_same = hash(&path)? == hash(&files[0])?;
         let targets: Vec<PathBuf> = (0..files.len()).map(|i| if i == 0 { path.clone() } else { path.with_file_name(known.new_files[i]) }).collect();
         if targets.iter().any(|target| managed.contains(&lower(target))) {

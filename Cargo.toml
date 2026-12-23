@@ -11,15 +11,22 @@ name = "OptiApp"
 path = "src/main.rs"
 
 [dependencies]
-eframe = { version = "0.38", default-features = false, features = ["accesskit", "glow", "system_fonts"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
-raw-window-handle = "0.6"
-rfd = { version = "0.18", default-features = false }
+rune = { git = "https://github.com/anomalyco/rune", rev = "60692252b953373ac66b1322550544fcb3999d4f", default-features = false, features = [
+    "a11y-tree", "accessibility", "animated", "cpu-boot", "dbus", "desktop-shell", "embedded-fonts", "full-runtime", "icons",
+    "native-file-dialog", "partial-damage", "png", "retained-paint", "svg", "svg-raster", "text-edit", "text-full", "wayland-csd-frame", "x11",
+] }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "60692252b953373ac66b1322550544fcb3999d4f", default-features = false }
 serde_json = "1"
 sha2 = "0.11"
 ureq = { version = "3", default-features = false, features = ["native-tls-no-default", "win-system-proxy"] }
+
+[target.'cfg(not(windows))'.dependencies]
+libc = "0.2"
+sevenz-rust2 = { version = "0.30", default-features = false, features = ["util"] }
+
+[target.'cfg(windows)'.dependencies]
 winreg = "0.56"
-winit = { version = "0.30", default-features = false }
 windows-sys = { version = "0.61", features = [
     "Win32_Devices_Display",
     "Win32_Foundation",
@@ -46,9 +53,21 @@ windows-sys = { version = "0.61", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
+[dev-dependencies]
+sevenz-rust2 = { version = "0.30", default-features = false, features = ["compress", "util"] }
+
 [profile.release]
-opt-level = "s"
+opt-level = "z"
 lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# These draw the window and decode the covers, so here speed counts more than size.
+[profile.release.package]
+image = { opt-level = 3 }
+rune-cpu-boot = { opt-level = 3 }
+rune-paint = { opt-level = 3 }
+rune-present = { opt-level = 3 }
+rune-text-raster = { opt-level = 3 }
+zune-jpeg = { opt-level = 3 }

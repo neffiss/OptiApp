@@ -1,12 +1,13 @@
 //! Looks for things on this PC that cost performance or keep games from starting. Only reads, except for `clean_shader_cache`.
-use crate::core::{Game, package};
+use crate::core::Game;
 use crate::strings::{t, tf};
 use crate::win;
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
-use winreg::RegKey;
-use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+#[cfg(windows)]
+use winreg::{RegKey, enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE}};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Level {
@@ -57,6 +58,7 @@ pub fn driver_age(date: &str, today: i64) -> Option<i64> {
     Some(today - days(year, month, day))
 }
 
+#[cfg(windows)]
 fn graphics(checks: &mut Vec<Check>) {
     const CARDS: &str = r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}";
     let machine = RegKey::predef(HKEY_LOCAL_MACHINE);
@@ -110,6 +112,7 @@ fn screens(checks: &mut Vec<Check>) {
     }
 }
 
+#[cfg(windows)]
 fn windows(checks: &mut Vec<Check>) {
     let game_mode = RegKey::predef(HKEY_CURRENT_USER).open_subkey(r"Software\Microsoft\GameBar").and_then(|k| k.get_value::<u32, _>("AutoGameModeEnabled"));
     let title = t("Oyun Modu");
@@ -117,6 +120,9 @@ fn windows(checks: &mut Vec<Check>) {
         Ok(0) => check(Level::Problem, title, t("Kapalı. Açıkken Windows, oyun sırasında güncelleme gibi işleri erteler."), Some(("Oyun Modu ayarını aç", "ms-settings:gaming-gamemode"))),
         _ => check(Level::Good, title, t("Açık."), None),
     });
+}
+
+fn memory(checks: &mut Vec<Check>) {
     let memory = win::memory_gb();
     let title = tf("Bellek: {0} GB", &[&memory.to_string()]);
     checks.push(match memory {
@@ -125,6 +131,7 @@ fn windows(checks: &mut Vec<Check>) {
     });
 }
 
+#[cfg(windows)]
 fn components(checks: &mut Vec<Check>) {
     let has_runtime = |path: &str| RegKey::predef(HKEY_LOCAL_MACHINE).open_subkey(path).and_then(|k| k.get_value::<u32, _>("Installed")).is_ok_and(|v| v == 1);
     let runtimes = [(r"SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\X64", "x64"), (r"SOFTWARE\WOW6432Node\Microsoft\VisualStudio\14.0\VC\Runtimes\X86", "x86")];
@@ -136,7 +143,7 @@ fn components(checks: &mut Vec<Check>) {
         let text = tf("Eksik: {0}. \"VCRUNTIME140.dll bulunamadı\" hatasının nedeni budur.", &[&missing.join(", ")]);
         check(Level::Problem, "Visual C++", text, Some(("Microsoft'un sayfasını aç", page)))
     });
-    let system = package::system_dir();
+    let system = win::system_dir();
     let has_directx = [system.clone(), system.with_file_name("SysWOW64")].iter().all(|dir| dir.join("d3dx9_43.dll").exists());
     checks.push(if has_directx {
         check(Level::Good, t("Eski DirectX dosyaları"), t("Kurulu."), None)
@@ -154,19 +161,19 @@ pub fn size_text(bytes: u64) -> String {
 }
 
 fn disks(checks: &mut Vec<Check>, games: &[Game]) {
-    let mut drives: Vec<PathBuf> = games.iter().filter_map(|g| g.root.ancestors().last()).map(Path::to_path_buf).collect();
-    drives.sort();
-    drives.dedup();
-    for drive in drives {
+    let mut drives: BTreeMap<PathBuf, Vec<&str>> = BTreeMap::new();
+    for game in games {
+        drives.entry(win::drive_of(&game.root)).or_default().push(&game.name);
+    }
+    for (drive, on_it) in drives {
         let Some((free, total)) = win::disk_space(&drive) else { continue };
-        let on_it: Vec<&str> = games.iter().filter(|g| g.root.starts_with(&drive)).map(|g| g.name.as_str()).collect();
         let title = tf("Disk {0}", &[drive.to_string_lossy().trim_end_matches('\\')]);
         let room = tf("{0} boş, toplam {1}.", &[&size_text(free), &size_text(total)]);
         checks.push(if win::is_hard_disk(&drive) == Some(true) {
             let names = on_it.iter().take(5).copied().collect::<Vec<_>>().join(", ");
             check(Level::Problem, title, format!("{room} {}", tf("Bu yavaş bir sabit disk (HDD). SSD'ye taşırsan şu oyunlar daha hızlı yüklenir: {0}", &[&names])), None)
         } else if free < 20 << 30 {
-            check(Level::Problem, title, format!("{room} {}", t("Yer azaldı. Güncellemeler ve shader önbelleği için en az 20 GB boş bırak.")), Some(("Depolama ayarlarını aç", "ms-settings:storagesense")))
+            check(Level::Problem, title, format!("{room} {}", t("Yer azaldı. Güncellemeler ve shader önbelleği için en az 20 GB boş bırak.")), cfg!(windows).then_some(("Depolama ayarlarını aç", "ms-settings:storagesense")))
         } else {
             check(Level::Good, title, room, None)
         });
@@ -176,18 +183,27 @@ fn disks(checks: &mut Vec<Check>, games: &[Game]) {
 /// Everything at once, problems first.
 pub fn check_all(games: &[Game]) -> Vec<Check> {
     let mut checks = Vec::new();
-    graphics(&mut checks);
-    screens(&mut checks);
-    windows(&mut checks);
-    components(&mut checks);
+    #[cfg(windows)]
+    {
+        graphics(&mut checks);
+        screens(&mut checks);
+        windows(&mut checks);
+        components(&mut checks);
+    }
+    memory(&mut checks);
     disks(&mut checks, games);
     checks.sort_by_key(|c| c.level != Level::Problem);
     checks
 }
 
-/// Only folders where Windows and the graphics drivers keep compiled shaders; they fill them again on their own.
+/// Only folders where the system and the graphics drivers keep compiled shaders; they fill them again on their own.
 fn shader_dirs() -> Vec<PathBuf> {
-    let Some(local) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).filter(|p| p.is_absolute()) else { return Vec::new() };
+    let Some(user) = win::user_folder(None).filter(|p| cfg!(windows) && p.is_absolute()) else {
+        let cache = std::env::var_os("XDG_CACHE_HOME").or_else(|| Some(Path::new(&std::env::var_os("HOME")?).join(".cache").into())).map(PathBuf::from);
+        let dirs = ["mesa_shader_cache", "mesa_shader_cache_db", "nvidia/GLCache"];
+        return cache.filter(|c| c.is_absolute()).into_iter().flat_map(|c| dirs.map(|d| c.join(d))).collect();
+    };
+    let local = user.join("AppData").join("Local");
     let mut dirs: Vec<PathBuf> = [r"NVIDIA\DXCache", r"NVIDIA\GLCache", "D3DSCache", r"AMD\DxCache", r"AMD\DxcCache", r"AMD\VkCache", r"Intel\ShaderCache"].iter().map(|d| local.join(d)).collect();
     dirs.extend(local.parent().map(|p| p.join(r"LocalLow\NVIDIA\PerDriverVersion\DXCache")));
     dirs

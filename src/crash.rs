@@ -1,11 +1,10 @@
 //! Finds a game's crash reports and explains them. Sources: Windows' event log, and what Unreal and Unity games write themselves.
-use crate::core::{Game, Result, lower, package};
+use crate::core::{Game, Result, lower};
 use crate::strings::{t, tf};
+use crate::win;
 use crate::system::{days, now};
 use std::fs;
-use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::UNIX_EPOCH;
 
 #[derive(Clone, Default, PartialEq, Debug)]
@@ -31,9 +30,11 @@ pub fn find(game: &Game) -> Result<Vec<Crash>> {
     let mut found = parse_crashes(&events("Application", "Provider[@Name='Application Error']")?, &game.root);
     let system = "((Provider[@Name='Display'] and EventID=4101) or (Provider[@Name='nvlddmkm'] and (EventID=13 or EventID=14 or EventID=153)) or (Provider[@Name='Microsoft-Windows-Resource-Exhaustion-Detector'] and EventID=2004))";
     let system = events("System", system).unwrap_or_default(); // only adds hints
-    let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_default();
-    found.extend(unreal_reports(&game.root, &local));
-    found.extend(unity_reports(&game.root, &std::env::temp_dir()));
+    if let Some(user) = win::user_folder(game.prefix.as_deref()) {
+        let local = user.join("AppData").join("Local");
+        found.extend(unreal_reports(&game.root, &local));
+        found.extend(unity_reports(&game.root, &if cfg!(windows) { std::env::temp_dir() } else { local.join("Temp") }));
+    }
     found.retain(|c| c.time + MONTH > now());
     let mut found = merge(found);
     add_hints(&mut found, &system);
@@ -41,13 +42,8 @@ pub fn find(game: &Game) -> Result<Vec<Crash>> {
 }
 
 fn events(log: &str, which: &str) -> Result<String> {
-    const NO_WINDOW: u32 = 0x0800_0000;
     let query = format!("/q:*[System[{which} and TimeCreated[timediff(@SystemTime) <= {}]]]", MONTH * 1000);
-    let output = Command::new(package::system_dir().join("wevtutil.exe")).args(["qe", log, &query, "/f:xml", "/rd:true", "/c:300"]).creation_flags(NO_WINDOW).output()?;
-    if !output.status.success() {
-        return Err(tf("Windows kayıtları okunamadı: {0}", &[String::from_utf8_lossy(&output.stderr).trim()]).into());
-    }
-    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    win::events(log, &query).map_err(|e| tf("Windows kayıtları okunamadı: {0}", &[&e]).into())
 }
 
 fn between(text: &str, start: &str, end: &str) -> Option<String> {
@@ -102,7 +98,7 @@ pub fn unreal_reports(root: &Path, local: &Path) -> Vec<Crash> {
     let mut found = Vec::new();
     for project in dirs_in(root) {
         let Some(name) = project.file_name() else { continue };
-        for report in [project.clone(), local.join(name)].iter().flat_map(|p| dirs_in(&p.join(r"Saved\Crashes"))) {
+        for report in [project.clone(), local.join(name)].iter().flat_map(|p| dirs_in(&p.join("Saved").join("Crashes"))) {
             let file = report.join("CrashContext.runtime-xml");
             let Ok(text) = fs::read(&file) else { continue };
             let text = String::from_utf8_lossy(&text);

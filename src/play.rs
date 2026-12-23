@@ -7,8 +7,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::Duration;
-use winreg::RegKey;
-use winreg::enums::HKEY_CURRENT_USER;
 
 #[derive(Clone, Copy, Default, PartialEq, Debug)]
 pub struct Profile {
@@ -62,13 +60,16 @@ pub fn undo_leftover(file: &Path) {
 }
 
 pub fn running(root: &Path) -> Vec<(u32, PathBuf)> {
-    let root = format!("{}\\", lower(root).trim_end_matches('\\'));
-    win::processes().into_iter().filter(|(_, path)| lower(path).starts_with(&root)).collect()
+    let root = PathBuf::from(lower(root));
+    win::processes().into_iter().filter(|(_, path)| Path::new(&lower(path)).starts_with(&root)).collect()
 }
 
 /// Applies the profile, starts the game, waits until it ends and puts everything back.
 pub fn play(game: &Game, profile: Profile, undo_file: &Path, started: &dyn Fn()) -> Result<()> {
     let start = || {
+        if !cfg!(windows) && game.launch.is_empty() {
+            return Err(std::io::Error::other(t("Bu oyunu kendi başlatıcısından aç."))); // Linux cannot start an .exe by itself
+        }
         let target = if game.launch.is_empty() { game.exe.to_string_lossy().into_owned() } else { game.launch.clone() };
         win::open(&target, game.dir())
     };
@@ -119,11 +120,9 @@ fn wait_for_end(root: &Path) {
 
 // ---- Graphics card choice, the same setting as in Windows' own graphics settings ----
 
-const GPU_KEY: &str = r"Software\Microsoft\DirectX\UserGpuPreferences";
-
 /// 0: Windows decides, 1: power saving, 2: high performance.
 pub fn gpu_choice(exe: &Path) -> usize {
-    let value = RegKey::predef(HKEY_CURRENT_USER).open_subkey(GPU_KEY).and_then(|k| k.get_value::<String, _>(exe.as_os_str())).unwrap_or_default();
+    let value = win::gpu_setting(exe);
     let choice = value.split(';').find_map(|p| p.strip_prefix("GpuPreference="));
     choice.and_then(|c| c.parse().ok()).filter(|c| *c <= 2).unwrap_or(0)
 }
@@ -138,15 +137,7 @@ pub fn with_gpu_choice(value: &str, choice: usize) -> String {
 }
 
 pub fn set_gpu_choice(exe: &Path, choice: usize) -> Result<()> {
-    let (key, _) = RegKey::predef(HKEY_CURRENT_USER).create_subkey(GPU_KEY)?;
-    let value = with_gpu_choice(&key.get_value::<String, _>(exe.as_os_str()).unwrap_or_default(), choice);
-    if value.is_empty() {
-        return match key.delete_value(exe.as_os_str()) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
-            _ => Ok(()),
-        };
-    }
-    Ok(key.set_value(exe.as_os_str(), &value)?)
+    Ok(win::set_gpu_setting(exe, &with_gpu_choice(&win::gpu_setting(exe), choice))?)
 }
 
 // ---- FPS measurement with Intel's PresentMon ----

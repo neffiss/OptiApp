@@ -1,12 +1,10 @@
 use crate::core::{ini as core_ini, *};
 use crate::settings::{PRESETS, SETTINGS, from_code, to_code};
-use crate::{care, crash, libraries, play, system, win};
+use crate::{care, crash, keys, libraries, play, stores, system, version, win};
 use crate::strings::{EN, ENGLISH, t, tf};
 use std::collections::BTreeMap;
-use std::fs::{self, File};
-use std::os::windows::fs::OpenOptionsExt;
+use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::atomic::Ordering;
 
 /// A temporary folder that is deleted when the test ends.
@@ -52,28 +50,30 @@ fn snapshot(dir: &Path) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
 }
 
 /// Opens a file the way a running game does: others may read it but not change it.
-fn lock(path: PathBuf) -> File {
+#[cfg(windows)]
+fn lock(path: PathBuf) -> fs::File {
+    use std::os::windows::fs::OpenOptionsExt;
     const SHARE_READ: u32 = 1;
-    File::options().read(true).share_mode(SHARE_READ).open(path).unwrap()
+    fs::File::options().read(true).share_mode(SHARE_READ).open(path).unwrap()
 }
 
 fn package(dir: &Path) {
     put(dir.join("OptiScaler.dll"), "opti");
     put(dir.join("OptiScaler.ini"), "Dxgi=auto");
     put(dir.join("amd_fidelityfx_dx12.dll"), "opti-ffx");
-    put(dir.join(r"D3D12_Optiscaler\D3D12Core.dll"), "core");
+    put(dir.join("D3D12_Optiscaler/D3D12Core.dll"), "core");
     put(dir.join("setup_windows.bat"), "x");
     put(dir.join("!! README.txt"), "x");
 }
 
 /// An Unreal game that ships DLSS and FSR, with ReShade as dxgi.dll. Returns the folder of its program.
 fn unreal_game(root: &Path) -> PathBuf {
-    let bin = root.join(r"Proj\Binaries\Win64");
+    let bin = root.join("Proj/Binaries/Win64");
     put(root.join("Launcher.exe"), &"x".repeat(999));
     put(root.join("Boot.exe"), &"x".repeat(500));
-    put(root.join(r"Engine\Tool.exe"), &"x".repeat(999));
+    put(root.join("Engine/Tool.exe"), &"x".repeat(999));
     put(bin.join("Proj-Win64-Shipping.exe"), "x");
-    put(root.join(r"Engine\Plugins\nvngx_dlss.dll"), "dlss");
+    put(root.join("Engine/Plugins/nvngx_dlss.dll"), "dlss");
     put(bin.join("amd_fidelityfx_dx12.dll"), "game-ffx");
     put(bin.join("dxgi.dll"), "reshade");
     bin
@@ -82,14 +82,14 @@ fn unreal_game(root: &Path) -> PathBuf {
 #[test]
 fn every_text_is_translated() {
     let (mut used, mut literals) = (Vec::new(), Vec::new());
-    for source in [include_str!("main.rs"), include_str!("core.rs"), include_str!("pages.rs"), include_str!("care.rs"), include_str!("crash.rs"), include_str!("libraries.rs"), include_str!("play.rs"), include_str!("system.rs"), include_str!("tray.rs"), include_str!("widgets.rs")] {
+    for source in [include_str!("main.rs"), include_str!("core.rs"), include_str!("pages.rs"), include_str!("care.rs"), include_str!("crash.rs"), include_str!("keys.rs"), include_str!("libraries.rs"), include_str!("play.rs"), include_str!("system.rs"), include_str!("tray.rs"), include_str!("widgets.rs")] {
         for line in source.lines().filter(|l| !l.trim_start().starts_with("//")) {
             let mut rest = line;
             while let Some(start) = rest.find('"') {
                 let before = &rest[..start];
                 let body = &rest[start + 1..];
                 let Some(end) = body.char_indices().find(|(i, c)| *c == '"' && !body[..*i].ends_with('\\')).map(|(i, _)| i) else { break };
-                let text = body[..end].replace("\\n", "\n").replace("\\\"", "\"").replace(r"\\", r"\");
+                let text = body[..end].replace("\\n", "\n").replace("\\\"", "\"").replace("//", "/");
                 let call = before.strip_suffix("tf(").or(before.strip_suffix("t("));
                 literals.push(text.clone());
                 let is_key = call.is_some_and(|b| !b.ends_with(|c: char| c.is_alphanumeric() || c == '_'));
@@ -130,10 +130,9 @@ fn extracts_the_package() {
     let t = Temp::new("extract");
     package(&t.0.join("src"));
     let archive = t.0.join("p.7z");
-    let tar = Command::new(package::system_dir().join("tar.exe")).args(["-a", "-cf"]).arg(&archive).arg("-C").arg(t.0.join("src")).arg(".").status();
-    assert!(tar.unwrap().success());
+    sevenz_rust2::compress_to_path(t.0.join("src"), &archive).unwrap();
     package::extract(&archive, &t.0.join("v1")).unwrap();
-    assert_eq!(read(t.0.join(r"v1\D3D12_Optiscaler\D3D12Core.dll")), "core");
+    assert_eq!(read(t.0.join("v1/D3D12_Optiscaler/D3D12Core.dll")), "core");
     fs::write(&archive, "broken").unwrap();
     assert!(package::extract(&archive, &t.0.join("v2")).is_err() && !t.0.join("v2").exists());
 }
@@ -146,7 +145,8 @@ fn inspects_a_game() {
     assert_eq!(game.exe, bin.join("Proj-Win64-Shipping.exe"));
     assert!(game.upscalers.contains(&"DLSS") && game.upscalers.contains(&"FSR") && game.anti_cheats.is_empty());
     assert!(!installer::is_x64(&game.exe).unwrap());
-    assert!(installer::is_x64(&package::system_dir().join("cmd.exe")).unwrap());
+    #[cfg(windows)]
+    assert!(installer::is_x64(&win::system_dir().join("cmd.exe")).unwrap());
 }
 
 #[test]
@@ -218,9 +218,11 @@ fn installs_updates_and_removes() {
     assert!(game.outdated() && game.badge() == "OptiScaler v1 → v2");
     assert_eq!(game.installed.as_ref().unwrap().dll, "winmm.dll", "remembers the installed file name");
     let installed_state = snapshot(&root);
-    let running = lock(bin.join("winmm.dll"));
-    assert!(installer::install(&pkg, "v2", &bin, "winmm.dll").is_err(), "refuses while the game runs");
-    drop(running);
+    #[cfg(windows)]
+    {
+        let _running = lock(bin.join("winmm.dll"));
+        assert!(installer::install(&pkg, "v2", &bin, "winmm.dll").is_err(), "refuses while the game runs");
+    }
     assert_eq!(snapshot(&root), installed_state, "a refused update leaves the old version intact");
     installer::install(&pkg, "v2", &bin, "winmm.dll").unwrap();
     game.refresh();
@@ -228,15 +230,17 @@ fn installs_updates_and_removes() {
     installer::uninstall(&bin, false).unwrap();
     assert_eq!(snapshot(&root), before);
 
-    fs::create_dir_all(t.0.join(r"cache\v1")).unwrap();
-    fs::create_dir_all(t.0.join(r"cache\v3.partial")).unwrap();
+    fs::create_dir_all(t.0.join("cache/v1")).unwrap();
+    fs::create_dir_all(t.0.join("cache/v3.partial")).unwrap();
     assert_eq!(package::cached(&t.0.join("cache")), None, "an older package is not passed off as the latest");
     package::set_latest(None);
-    assert_eq!(package::cached(&t.0.join("cache")), Some(t.0.join(r"cache\v1")), "offline: uses the downloaded package");
+    assert_eq!(package::cached(&t.0.join("cache")), Some(t.0.join("cache/v1")), "offline: uses the downloaded package");
 
-    let locked = lock(bin.join("dxgi.dll"));
-    assert!(installer::install(&pkg, "v1", &bin, "dxgi.dll").is_err());
-    drop(locked);
+    #[cfg(windows)]
+    {
+        let _locked = lock(bin.join("dxgi.dll"));
+        assert!(installer::install(&pkg, "v1", &bin, "dxgi.dll").is_err());
+    }
     assert_eq!(snapshot(&root), before, "a failed install rolls back");
 
     // A leftover backup may be the only copy of the game's own file.
@@ -254,7 +258,7 @@ fn installs_updates_and_removes() {
     installer::uninstall(&bin, false).unwrap();
     assert_eq!(read(bin.join("amd_fidelityfx_dx12.dll")), "game-ffx-new", "keeps a file the game updated");
 
-    for path in [r"..\..\..\Boot.exe", r"C:\Windows\x.dll", "."] {
+    for path in [r"..\..\..\Boot.exe", if cfg!(windows) { r"C:\Windows\x.dll" } else { "/etc/x.dll" }, "."] {
         put(bin.join(installer::MANIFEST), &format!("v1\nC\t\t{path}\n"));
         assert!(installer::uninstall(&bin, false).is_err() && root.join("Boot.exe").exists(), "refuses {path}");
     }
@@ -383,13 +387,13 @@ fn presets_and_codes() {
 fn replaces_and_restores_libraries() {
     let t = Temp::new("libraries");
     let (game_dir, new, newer) = (t.0.join("game"), t.0.join("new.dll"), t.0.join("newer.dll"));
-    let dll = game_dir.join(r"bin\nvngx_dlss.dll");
-    let extra = game_dir.join(r"bin\amd_fidelityfx_upscaler_dx12.dll");
+    let dll = game_dir.join("bin/nvngx_dlss.dll");
+    let extra = game_dir.join("bin/amd_fidelityfx_upscaler_dx12.dll");
     put(dll.clone(), "original");
     put(new.clone(), "new");
     put(newer.clone(), "newer");
     let before = snapshot(&game_dir);
-    let game = Game { root: game_dir.clone(), exe: game_dir.join(r"bin\game.exe"), ..Game::default() };
+    let game = Game { root: game_dir.clone(), exe: game_dir.join("bin/game.exe"), ..Game::default() };
 
     libraries::place_for_test(&game_dir, &new, &dll).unwrap();
     libraries::place_for_test(&game_dir, &newer, &dll).unwrap();
@@ -411,7 +415,7 @@ fn replaces_and_restores_libraries() {
     assert_eq!(snapshot(&game_dir).len(), before.len(), "nothing left behind");
 
     // OptiScaler took the place of our file: the original must survive.
-    let (package_dir, ffx) = (t.0.join("package"), game_dir.join(r"bin\amd_fidelityfx_dx12.dll"));
+    let (package_dir, ffx) = (t.0.join("package"), game_dir.join("bin/amd_fidelityfx_dx12.dll"));
     package(&package_dir);
     put(ffx.clone(), "game-ffx");
     let before = snapshot(&game_dir);
@@ -464,11 +468,11 @@ fn explains_crashes() {
 
     // A report counts only for the game whose program wrote it.
     let (root, local) = (t.0.join("game"), t.0.join("local"));
-    put(root.join(r"Squad\Binaries\Win64\Squad-Win64-Shipping.exe"), "x");
+    put(root.join("Squad/Binaries/Win64/Squad-Win64-Shipping.exe"), "x");
     fs::create_dir_all(root.join("Other")).unwrap();
-    put(local.join(r"Squad\Saved\Crashes\UECC-1\CrashContext.runtime-xml"), &unreal("Crash", "one", game_only));
-    put(local.join(r"Other\Saved\Crashes\UECC-1\CrashContext.runtime-xml"), &unreal("Crash", "two", game_only));
-    let exe = root.join(r"Squad\Binaries\Win64\Squad-Win64-Shipping.exe");
+    put(local.join("Squad/Saved/Crashes/UECC-1/CrashContext.runtime-xml"), &unreal("Crash", "one", game_only));
+    put(local.join("Other/Saved/Crashes/UECC-1/CrashContext.runtime-xml"), &unreal("Crash", "two", game_only));
+    let exe = root.join("Squad/Binaries/Win64/Squad-Win64-Shipping.exe");
     assert_eq!(scanner::inspect_exe(&exe).unwrap().root, exe.parent().unwrap());
     fs::create_dir_all(root.join("Engine")).unwrap();
     let added = scanner::inspect_exe(&exe).unwrap();
@@ -477,8 +481,8 @@ fn explains_crashes() {
     assert_eq!(reports.iter().map(|c| c.message.as_str()).collect::<Vec<_>>(), ["one"]);
     assert!(reports[0].time + 60 > system::now());
 
-    put(root.join(r"Game_Data\app.info"), "Company\nProduct\n");
-    put(t.0.join(r"temp\Company\Product\Crashes\Crash_1\error.log"), "Unity Player [version: 2022.3]\n\nUnityPlayer.dll caused an Access Violation (0xc0000005)\n  in module nvwgf2umx.dll at 0033:97b1a2d0.\n");
+    put(root.join("Game_Data/app.info"), "Company\nProduct\n");
+    put(t.0.join("temp/Company/Product/Crashes/Crash_1/error.log"), "Unity Player [version: 2022.3]\n\nUnityPlayer.dll caused an Access Violation (0xc0000005)\n  in module nvwgf2umx.dll at 0033:97b1a2d0.\n");
     let unity = crash::unity_reports(&root, &t.0.join("temp"));
     assert_eq!((unity[0].module.as_str(), unity[0].code.as_str(), what(&unity[0])), ("nvwgf2umx.dll", "c0000005", "Ekran kartı sürücüsü çöktü"));
 
@@ -529,9 +533,9 @@ fn backs_up_and_restores_saves() {
     assert!(care::save_patterns(list, "999", "Unknown").is_empty());
 
     let (base, documents) = (t.0.join("game"), t.0.join("documents"));
-    put(documents.join(r"Some Game\7656\a.sav"), "save a");
-    put(documents.join(r"Some Game\7656\a.log"), "log");
-    put(base.join(r"saves\slot\1.dat"), "slot");
+    put(documents.join("Some Game/7656/a.sav"), "save a");
+    put(documents.join("Some Game/7656/a.log"), "log");
+    put(base.join("saves/slot/1.dat"), "slot");
     let places = care::Places { base: base.clone(), store_root: PathBuf::new(), home: t.0.join("home"), documents: documents.clone(), steam_id: String::new() };
     let files = care::save_files(&places, &wanted);
     assert_eq!(files.len(), 2);
@@ -542,13 +546,13 @@ fn backs_up_and_restores_saves() {
     let backups = care::backup_dir(&documents, "Some: Game");
     care::back_up(&files, &backups, "2026-01-01 10-00-00").unwrap();
     assert_eq!(care::backups(&backups), ["2026-01-01 10-00-00"]);
-    put(documents.join(r"Some Game\7656\a.sav"), "broken");
-    put(documents.join(r"Some Game\7656\b.sav"), "newer slot");
+    put(documents.join("Some Game/7656/a.sav"), "broken");
+    put(documents.join("Some Game/7656/b.sav"), "newer slot");
     fs::remove_dir_all(base.join("saves")).unwrap();
     assert_eq!(care::restore(&backups.join("2026-01-01 10-00-00"), &places).unwrap(), 2);
-    assert_eq!((read(documents.join(r"Some Game\7656\a.sav")), read(base.join(r"saves\slot\1.dat"))), ("save a".into(), "slot".into()));
-    assert!(documents.join(r"Some Game\7656\b.sav").exists(), "does not delete saves");
-    put(backups.join(r"evil\C\Windows\x.txt"), "x");
+    assert_eq!((read(documents.join("Some Game/7656/a.sav")), read(base.join("saves/slot/1.dat"))), ("save a".into(), "slot".into()));
+    assert!(documents.join("Some Game/7656/b.sav").exists(), "does not delete saves");
+    put(backups.join("evil/C/Windows/x.txt"), "x");
     assert!(care::restore(&backups.join("evil"), &places).is_err(), "never writes outside the places for saves");
 }
 
@@ -594,12 +598,24 @@ fn reads_system_details() {
     assert_eq!(system::driver_name("31.0.24.1", false), "31.0.24.1");
     assert_eq!((system::days(1970, 1, 1), system::days(2026, 12, 23), system::days(2024, 2, 29)), (0, 20810, 19782));
     assert_eq!(system::driver_age("12-1-2026", 20810), Some(22));
+    #[cfg(windows)]
+    {
     let folder: Vec<u8> = "XboxGames\0".encode_utf16().flat_map(u16::to_le_bytes).collect();
-    assert_eq!(scanner::gaming_root(&[b"RGBX\x01\0\0\0", &folder[..]].concat()).as_deref(), Some("XboxGames"));
-    assert_eq!(scanner::gaming_root(b"nothing"), None);
+    assert_eq!(stores::gaming_root(&[b"RGBX\x01\0\0\0", &folder[..]].concat()).as_deref(), Some("XboxGames"));
+    assert_eq!(stores::gaming_root(b"nothing"), None);
+    }
     assert!(care::is_newer("1.10.0", "1.9.3") && !care::is_newer("1.2.0", "1.2.0") && !care::is_newer("x", "1.0.0"));
-    let own = std::env::current_exe().unwrap(); // Windows hides the real version of its own files from older programs
-    assert_eq!((win::file_version(&own).map(|v| [v[0], v[1]]), win::processes().len() > 5, win::memory_gb() > 0), (Some([1, 2]), true, true));
+    #[cfg(windows)]
+    {
+        let own = std::env::current_exe().unwrap(); // built with the app's version information
+        assert_eq!(version::file_version(&own).map(|v| [v[0], v[1]]), Some([1, 2]));
+        assert_eq!(version::original_file_name(&own).as_deref(), Some("OptiApp.exe"));
+        assert!(win::processes().len() > 5);
+    }
+    assert!(version::file_version(Path::new("Cargo.toml")).is_none() && win::memory_gb() > 0);
+    let here = std::env::current_dir().unwrap();
+    assert!(here.starts_with(win::drive_of(&here)) && win::disk_space(&here).is_some_and(|(free, total)| free <= total && total > 0));
+    assert!(win::local_text(system::now()).starts_with("20") && win::local_time().len() == 19);
 }
 
 /// Not a check: prints what the app sees on the PC it runs on. Needs the internet. `cargo test on_this_pc -- --ignored --nocapture`
@@ -627,4 +643,62 @@ fn on_this_pc() {
         println!("{} {patterns:?} {} files", g.name, care::save_files(&care::Places::of(g), &patterns).len());
     }
     println!("plan {:x?} new app {:?}", win::power_plan(), care::new_app_version());
+}
+
+#[test]
+fn knows_the_keys() {
+    for (key, typed, number) in [("Insert", None, 0x2D), ("F9", None, 0x78), ("Numpad5", Some("5"), 0x65), ("Digit3", Some("+"), b'3'), ("KeyA", Some("q"), b'Q')] {
+        assert_eq!(keys::number(key, typed), Some(number), "{key}");
+    }
+    assert_eq!(keys::number("ShiftLeft", None), None);
+    assert_eq!(keys::number("F25", None), None);
+    assert_eq!((keys::name(0x2D), keys::name(0x78), keys::name(0x65)), ("Insert".into(), "F9".into(), "Num 5".into()));
+}
+
+#[test]
+fn finds_the_mood_of_a_picture() {
+    use image::{Rgba, RgbaImage};
+    let picture = RgbaImage::from_fn(40, 40, |x, y| Rgba(if y < 25 { [40, 40, 44, 255] } else if x < 30 { [120, 20, 10, 255] } else { [10, 60, 90, 255] }));
+    let [r, g, b] = crate::mood(&picture).unwrap();
+    assert!(r == 235 && g < 60 && b < 60, "{r} {g} {b}");
+    assert_eq!(crate::mood(&RgbaImage::from_pixel(8, 8, Rgba([90, 90, 90, 255]))), None);
+    assert_eq!(crate::mood(&RgbaImage::from_pixel(8, 8, Rgba([255, 0, 0, 0]))), None);
+}
+
+#[cfg(not(windows))]
+#[test]
+fn finds_games_on_linux() {
+    let t = Temp::new("heroic");
+    let (epic, gog, native) = (t.0.join("Epic Game"), t.0.join("gog"), t.0.join("native"));
+    for dir in [&epic, &gog, &native, &t.0.join("prefix/pfx/drive_c/users/steamuser"), &t.0.join("prefix/pfx/drive_c/users/Public")] {
+        fs::create_dir_all(dir).unwrap();
+    }
+    let at = |p: &Path| p.display().to_string();
+    put(t.0.join("legendaryConfig/legendary/installed.json"), &format!(r#"{{"Quail":{{"app_name":"Quail","title":"An Epic Game","install_path":"{}","platform":"Windows","is_dlc":false}}}}"#, at(&epic)));
+    put(t.0.join("GamesConfig/Quail.json"), &format!(r#"{{"Quail":{{"winePrefix":"{}"}}}}"#, at(&t.0.join("prefix"))));
+    put(t.0.join("gog_store/installed.json"), &format!(r#"{{"installed":[{{"appName":"12","platform":"windows","install_path":"{}","is_dlc":false}},{{"appName":"13","platform":"linux","install_path":"{}"}}]}}"#, at(&gog), at(&native)));
+    put(t.0.join("store_cache/gog_library.json"), r#"{"games":[{"app_name":"12","title":"A GOG Game"}]}"#);
+    let games = stores::heroic_games(&t.0);
+    let shown: Vec<_> = games.iter().map(|g| (g.name.as_str(), g.store, g.launch.as_str())).collect();
+    assert_eq!(shown, [("An Epic Game", "Epic", "heroic://launch/legendary/Quail"), ("A GOG Game", "GOG", "heroic://launch/gog/12")]);
+    let user = win::user_folder(games[0].prefix.as_deref()).unwrap();
+    assert!(user.ends_with("prefix/pfx/drive_c/users/steamuser") && games[1].prefix.is_none());
+
+    // The game spells the file differently: it is replaced, not doubled, and comes back as it was.
+    let (files, bin) = (t.0.join("package"), t.0.join("bin"));
+    package(&files);
+    put(bin.join("DXGI.dll"), "the game's");
+    let before = snapshot(&bin);
+    assert_eq!(installer::occupied(&bin).first().map(|o| o.0), Some("dxgi.dll"));
+    installer::install(&files, "v1", &bin, "dxgi.dll").unwrap();
+    assert!(read(bin.join("DXGI.dll")) == "opti" && !bin.join("dxgi.dll").exists());
+    assert_eq!(installer::installed(&bin).unwrap().dll, "dxgi.dll");
+    installer::uninstall(&bin, false).unwrap();
+    assert_eq!(snapshot(&bin), before);
+}
+
+#[test]
+fn names_the_launch_option() {
+    assert_eq!(installer::launch_option("dxgi.dll", true), "WINEDLLOVERRIDES=dxgi=n,b %command%");
+    assert_eq!(installer::launch_option("winmm.dll", false), "WINEDLLOVERRIDES=winmm=n,b");
 }

@@ -2,7 +2,7 @@ name: Build
 
 on:
   push:
-    branches: [main]
+    branches: [main, linux]
     tags: ['v*']
   pull_request:
 
@@ -31,9 +31,51 @@ jobs:
           path: OptiApp.exe
           if-no-files-found: error
 
+  linux-test:
+    runs-on: ubuntu-22.04 # older, so the app also starts on older systems
+    steps:
+      - uses: actions/checkout@v7
+      - name: Get the current Rust
+        run: rustup update stable --no-self-update
+      - run: cargo test --locked
+
+  linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Get the current Rust
+        run: rustup update stable --no-self-update
+      - run: cargo build --release --locked
+      - name: Pack
+        run: |
+          tar -czf OptiApp-linux-x64.tar.gz -C target/release OptiApp
+          ls -l target/release/OptiApp OptiApp-linux-x64.tar.gz
+          ldd target/release/OptiApp
+      - uses: actions/upload-artifact@v7
+        with:
+          name: OptiApp-linux
+          path: OptiApp-linux-x64.tar.gz
+          if-no-files-found: error
+      - name: Get a virtual screen
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy xvfb openbox imagemagick xclip xdotool dbus-x11 at-spi2-core gir1.2-atspi-2.0 python3-gi libxkbcommon0 libxkbcommon-x11-0 libwayland-client0
+      - name: Use the app
+        timeout-minutes: 8
+        run: |
+          xvfb-run -s "-screen 0 1280x860x24" dbus-run-session -- bash -c '
+            openbox & sleep 1
+            gdbus call --session --dest org.a11y.Bus --object-path /org/a11y/bus --method org.freedesktop.DBus.Properties.Set org.a11y.Status IsEnabled "<true>"
+            LANG=C.UTF-8 /usr/bin/python3 .github/linux-check.py target/release/OptiApp shots'
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: linux-pictures
+          path: shots
+
   release:
     if: startsWith(github.ref, 'refs/tags/')
-    needs: build
+    needs: [build, linux-test, linux]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -41,8 +83,9 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
-          name: OptiApp
+          pattern: OptiApp*
+          merge-multiple: true
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" OptiApp.exe --repo "$GITHUB_REPOSITORY" --verify-tag --title "OptiApp ${GITHUB_REF_NAME#v}" --notes-file RELEASE_NOTES.md
+        run: gh release create "$GITHUB_REF_NAME" OptiApp.exe OptiApp-linux-x64.tar.gz --repo "$GITHUB_REPOSITORY" --verify-tag --title "OptiApp ${GITHUB_REF_NAME#v}" --notes-file RELEASE_NOTES.md

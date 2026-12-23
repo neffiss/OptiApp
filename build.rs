@@ -38,6 +38,7 @@ fn node(key: &str, value: &[u8], value_len: usize, is_text: bool, children: &[Ve
 
 fn main() {
     println!("cargo:rerun-if-changed=OptiApp.ico");
+    let out_dir = std::env::var("OUT_DIR").unwrap();
     let mut out = Vec::new();
     resource(&mut out, 0, 0, &[]); // marks the file as a 32-bit resource file
 
@@ -49,8 +50,14 @@ fn main() {
         let entry = &ico[6 + 16 * (usize::from(id) - 1)..][..16];
         let number = |at: usize| u32::from_le_bytes(entry[at..at + 4].try_into().unwrap()) as usize;
         resource(&mut out, 3, id, &ico[number(12)..][..number(8)]);
+        if entry[0] == 32 {
+            std::fs::write(Path::new(&out_dir).join("icon.png"), &ico[number(12)..][..number(8)]).unwrap(); // next to the clock
+        }
         group.extend(&entry[..12]);
         group.extend(id.to_le_bytes());
+    }
+    if std::env::var_os("CARGO_CFG_WINDOWS").is_none() {
+        return;
     }
     resource(&mut out, 14, 1, &group);
 
@@ -66,15 +73,7 @@ fn main() {
     let info = node("VS_VERSION_INFO", &fixed, fixed.len(), false, &[node("StringFileInfo", &[], 0, true, &[table]), node("VarFileInfo", &[], 0, true, &[translation])]);
     resource(&mut out, 16, 1, &info);
 
-    let out_dir = std::env::var("OUT_DIR").unwrap();
     let file = Path::new(&out_dir).join("app.res");
     std::fs::write(&file, out).unwrap();
     println!("cargo:rustc-link-arg-bins={}", file.display());
-
-    // The gnullvm toolchain has no import library for OpenGL, but its linker can use the DLL itself.
-    if std::env::var("CARGO_CFG_TARGET_ENV").unwrap() == "gnu" {
-        let system = std::env::var("SystemRoot").unwrap();
-        std::fs::copy(Path::new(&system).join(r"System32\opengl32.dll"), Path::new(&out_dir).join("opengl32.dll")).unwrap();
-        println!("cargo:rustc-link-search=native={out_dir}");
-    }
 }

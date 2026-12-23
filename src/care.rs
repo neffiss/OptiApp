@@ -103,28 +103,29 @@ pub struct Places {
 
 impl Places {
     pub fn of(game: &Game) -> Self {
-        let home = std::env::var_os("USERPROFILE").map(PathBuf::from).unwrap_or_default();
+        let home = win::user_folder(game.prefix.as_deref()).unwrap_or_default();
         Places {
             base: game.root.clone(),
-            store_root: if game.store == "Steam" { crate::core::scanner::steam_dir().unwrap_or_default() } else { PathBuf::new() },
-            documents: win::documents().unwrap_or_else(|| home.join("Documents")),
+            store_root: if game.store == "Steam" { crate::stores::steam_dir().unwrap_or_default() } else { PathBuf::new() },
+            documents: win::documents().filter(|_| cfg!(windows)).unwrap_or_else(|| home.join("Documents")),
             home,
             steam_id: game.steam_id.clone(),
         }
     }
 
     fn known(&self) -> [(&'static str, PathBuf); 9] {
-        let env = |name| std::env::var_os(name).map(PathBuf::from).unwrap_or_default();
+        let app_data = |name| self.home.join("AppData").join(name);
+        let drive = self.home.ancestors().nth(2).unwrap_or(Path::new(""));
         [
             ("<base>", self.base.clone()),
             ("<root>", self.store_root.clone()),
             ("<home>", self.home.clone()),
             ("<winDocuments>", self.documents.clone()),
-            ("<winAppData>", self.home.join(r"AppData\Roaming")),
-            ("<winLocalAppData>", self.home.join(r"AppData\Local")),
-            ("<winLocalAppDataLow>", self.home.join(r"AppData\LocalLow")),
-            ("<winProgramData>", env("ProgramData")),
-            ("<winPublic>", env("PUBLIC")),
+            ("<winAppData>", app_data("Roaming")),
+            ("<winLocalAppData>", app_data("Local")),
+            ("<winLocalAppDataLow>", app_data("LocalLow")),
+            ("<winProgramData>", drive.join("ProgramData")),
+            ("<winPublic>", drive.join("Users").join("Public")),
         ]
     }
 
@@ -158,7 +159,7 @@ fn expand(dir: &Path, parts: &[&str], found: &mut Vec<PathBuf>) {
         }
         return;
     };
-    if !part.contains(['*', '?']) {
+    if cfg!(windows) && !part.contains(['*', '?']) {
         return expand(&dir.join(part), rest, found);
     }
     if *part == "**" {
@@ -224,14 +225,22 @@ pub fn back_up(files: &[PathBuf], dir: &Path, time: &str) -> Result<()> {
     Ok(fs::rename(temp, target)?)
 }
 
+/// Where a file in a backup came from; the first folder is the drive on Windows.
+fn place_of(saved: &Path) -> PathBuf {
+    if !cfg!(windows) {
+        return Path::new("/").join(saved);
+    }
+    let mut parts = saved.components();
+    let drive = parts.next().map(|c| c.as_os_str().to_string_lossy().into_owned()).unwrap_or_default();
+    Path::new(&format!("{drive}:\\")).join(parts.as_path())
+}
+
 /// Copies a backup over the current saves. Files that are not in the backup stay.
 pub fn restore(backup: &Path, places: &Places) -> Result<usize> {
     let mut plan = Vec::new();
     for (file, _) in files_below(backup) {
-        let mut parts = file.strip_prefix(backup)?.components();
-        let drive = parts.next().map(|c| c.as_os_str().to_string_lossy().into_owned()).unwrap_or_default();
-        let target = Path::new(&format!("{drive}:\\")).join(parts.as_path());
-        if drive.len() != 1 || !places.allows(&target) {
+        let target = place_of(file.strip_prefix(backup)?);
+        if !places.allows(&target) {
             return Err(tf("Geçersiz kayıt: {0}", &[&target.to_string_lossy()]).into());
         }
         plan.push((file, target));

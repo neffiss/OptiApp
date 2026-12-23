@@ -1,18 +1,18 @@
 //! The few Windows calls that have no Rust equivalent.
 use image::RgbaImage;
-use std::ffi::c_void;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
-use std::os::windows::fs::OpenOptionsExt;
+use std::fs::{File, Metadata};
+use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::os::windows::io::AsRawHandle;
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
 use windows_sys::Win32::Devices::Display::*;
 use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, INVALID_HANDLE_VALUE, LocalFree, SYSTEMTIME};
 use windows_sys::Win32::Globalization::GetUserDefaultUILanguage;
-use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::Security::WinTrust::*;
-use windows_sys::Win32::Storage::FileSystem::{GetDiskFreeSpaceExW, GetFileVersionInfoSizeW, GetFileVersionInfoW, VS_FIXEDFILEINFO, VerQueryValueW};
+use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
 use windows_sys::Win32::System::Com::CoTaskMemFree;
 use windows_sys::Win32::System::Diagnostics::ToolHelp::*;
 use windows_sys::Win32::System::IO::DeviceIoControl;
@@ -21,35 +21,74 @@ use windows_sys::Win32::System::Power::{PowerGetActiveScheme, PowerSetActiveSche
 use windows_sys::Win32::System::SystemInformation::{GetLocalTime, GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows_sys::Win32::System::Threading::*;
 use windows_sys::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::MapVirtualKeyW;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{MapVirtualKeyW, VkKeyScanW};
 use windows_sys::Win32::UI::Shell::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
+use winreg::{RegKey, enums::HKEY_CURRENT_USER};
 
 pub fn wide(text: impl AsRef<std::ffi::OsStr>) -> Vec<u16> {
     text.as_ref().encode_wide().chain([0]).collect()
 }
 
-/// The "original file name" in a program file's version information.
-pub fn original_file_name(file: &Path) -> Option<String> {
-    let file = wide(file);
-    // SAFETY: the buffer has the size Windows asked for, and VerQueryValueW returns pointers into it with their length.
-    unsafe {
-        let size = GetFileVersionInfoSizeW(file.as_ptr(), null_mut());
-        let mut data = vec![0u8; size as usize];
-        if size == 0 || GetFileVersionInfoW(file.as_ptr(), 0, size, data.as_mut_ptr().cast()) == 0 {
-            return None;
-        }
-        let query = |name: &str| {
-            let (mut value, mut len) = (null_mut::<c_void>(), 0);
-            let found = VerQueryValueW(data.as_ptr().cast(), wide(name).as_ptr(), &mut value, &mut len);
-            (found != 0 && len > 0).then_some((value.cast::<u16>(), len as usize))
-        };
-        let (language, _) = query(r"\VarFileInfo\Translation").filter(|(_, bytes)| *bytes >= 4)?;
-        let (language, code_page) = (language.read_unaligned(), language.add(1).read_unaligned());
-        let (text, len) = query(&format!(r"\StringFileInfo\{language:04x}{code_page:04x}\OriginalFilename"))?;
-        let text = std::slice::from_raw_parts(text, len);
-        Some(String::from_utf16_lossy(text).trim_end_matches('\0').to_string())
+/// Where apps keep their data.
+pub fn data_dir() -> PathBuf {
+    std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_default()
+}
+
+/// The folder of the user who plays; only on Linux it depends on the game.
+pub fn user_folder(_prefix: Option<&Path>) -> Option<PathBuf> {
+    std::env::var_os("USERPROFILE").map(PathBuf::from)
+}
+
+pub fn system_dir() -> PathBuf {
+    PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into())).join("System32")
+}
+
+/// Runs one of Windows' own tools without a window and returns what it printed, or what went wrong.
+fn run_tool(name: &str, arguments: &[&std::ffi::OsStr]) -> Result<String, String> {
+    const NO_WINDOW: u32 = 0x0800_0000;
+    let output = std::process::Command::new(system_dir().join(name)).args(arguments).creation_flags(NO_WINDOW).output().map_err(|e| e.to_string())?;
+    let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+    if output.status.success() { Ok(text(&output.stdout)) } else { Err(text(&output.stderr).trim().into()) }
+}
+
+// shortcut: relies on Windows' own tar.exe, which opens .7z on Windows 11; use the same crate as on Linux to support Windows 10.
+pub fn unpack(archive: &Path, target: &Path) -> Result<(), String> {
+    run_tool("tar.exe", &["-xf".as_ref(), archive.as_ref(), "-C".as_ref(), target.as_ref()]).map(|_| ())
+}
+
+/// Entries of Windows' event log as XML, newest first.
+pub fn events(log: &str, query: &str) -> Result<String, String> {
+    run_tool("wevtutil.exe", &["qe", log, query, "/f:xml", "/rd:true", "/c:300"].map(AsRef::as_ref))
+}
+
+pub fn is_link(meta: &Metadata) -> bool {
+    const REPARSE_POINT: u32 = 0x400;
+    meta.file_attributes() & REPARSE_POINT != 0
+}
+
+/// Fails while another program has the file open.
+pub fn open_alone(file: &Path) -> std::io::Result<File> {
+    File::options().read(true).write(true).share_mode(0).open(file)
+}
+
+pub fn drive_of(dir: &Path) -> PathBuf {
+    dir.ancestors().last().unwrap_or(dir).into()
+}
+
+const GPU_KEY: &str = r"Software\Microsoft\DirectX\UserGpuPreferences";
+
+/// What Windows' own graphics settings hold for a program.
+pub fn gpu_setting(exe: &Path) -> String {
+    RegKey::predef(HKEY_CURRENT_USER).open_subkey(GPU_KEY).and_then(|k| k.get_value(exe.as_os_str())).unwrap_or_default()
+}
+
+pub fn set_gpu_setting(exe: &Path, value: &str) -> std::io::Result<()> {
+    let (key, _) = RegKey::predef(HKEY_CURRENT_USER).create_subkey(GPU_KEY)?;
+    if !value.is_empty() {
+        return key.set_value(exe.as_os_str(), &value);
     }
+    key.delete_value(exe.as_os_str()).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) })
 }
 
 /// The picture Windows shows for a program.
@@ -99,66 +138,22 @@ pub fn exe_icon(file: &Path) -> Option<RgbaImage> {
     }
 }
 
-/// What is printed on the key in the user's keyboard layout, or the key's English name.
-pub fn key_name(code: u8) -> String {
+/// What a key types in the user's keyboard layout, if anything. Keys have the numbers Windows gives them.
+pub fn key_letter(code: u8) -> Option<char> {
     // SAFETY: takes and returns plain numbers.
-    let letter = unsafe { MapVirtualKeyW(code.into(), 2) } & 0x7FFF; // the top bit marks accent keys
-    let is_numpad = (0x60..=0x6F).contains(&code);
-    if let Some(letter) = char::from_u32(letter).filter(|c| *c > ' ' && !is_numpad) {
-        return letter.to_uppercase().to_string();
-    }
-    let name = match code {
-        0x08 => "Backspace",
-        0x09 => "Tab",
-        0x0D => "Enter",
-        0x13 => "Pause",
-        0x14 => "Caps Lock",
-        0x20 => "Space",
-        0x21 => "Page Up",
-        0x22 => "Page Down",
-        0x23 => "End",
-        0x24 => "Home",
-        0x25 => "Left",
-        0x26 => "Up",
-        0x27 => "Right",
-        0x28 => "Down",
-        0x2C => "Print Screen",
-        0x2D => "Insert",
-        0x2E => "Delete",
-        0x5D => "Menu",
-        0x60..=0x69 => return format!("Num {}", code - 0x60),
-        0x6A => "Num *",
-        0x6B => "Num +",
-        0x6D => "Num -",
-        0x6E => "Num .",
-        0x6F => "Num /",
-        0x70..=0x87 => return format!("F{}", code - 0x6F),
-        0x90 => "Num Lock",
-        0x91 => "Scroll Lock",
-        0xAD => "Mute",
-        0xAE => "Volume Down",
-        0xAF => "Volume Up",
-        0xB0 => "Next Track",
-        0xB1 => "Previous Track",
-        0xB2 => "Stop",
-        0xB3 => "Play/Pause",
-        _ => return format!("0x{code:02X}"),
-    };
-    name.into()
+    char::from_u32(unsafe { MapVirtualKeyW(code.into(), 2) } & 0x7FFF) // the top bit marks accent keys
+}
+
+/// The key that types this character in the user's keyboard layout.
+pub fn key_typing(letter: char) -> Option<u8> {
+    // SAFETY: takes and returns plain numbers. The low half is the key, or -1 when no key types it.
+    let key = unsafe { VkKeyScanW(u16::try_from(u32::from(letter)).ok()?) };
+    (key != -1).then_some(key as u8)
 }
 
 pub fn is_turkish() -> bool {
     // SAFETY: no arguments. The low 10 bits are the language.
     unsafe { GetUserDefaultUILanguage() & 0x3FF == 0x1F }
-}
-
-/// Matches the title bar to the app; older Windows versions ignore this.
-pub fn dark_title_bar(window: isize) {
-    let (dark, caption) = (1u32, 0x001B_1614u32); // the colour is BGR
-    for (attribute, value) in [(20, dark), (35, caption)] {
-        // SAFETY: the pointer is valid for the 4 bytes passed.
-        unsafe { DwmSetWindowAttribute(window as _, attribute, (&raw const value).cast(), 4) };
-    }
 }
 
 /// Starts a program, or opens an address with the program Windows uses for it.
@@ -169,32 +164,9 @@ pub fn open(target: &str, dir: &Path) -> std::io::Result<()> {
     if result as usize > 32 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
 }
 
-/// For errors before the app's own window exists.
-pub fn error_box(text: &str) {
-    // SAFETY: both texts are zero-terminated and outlive the call.
-    unsafe { MessageBoxW(null_mut(), wide(text).as_ptr(), wide("OptiApp").as_ptr(), MB_ICONERROR) };
-}
-
-/// The four numbers of a program file's version.
-pub fn file_version(file: &Path) -> Option<[u16; 4]> {
-    let file = wide(file);
-    // SAFETY: the buffer has the size Windows asked for, and the returned pointer leads into it with the checked length.
-    unsafe {
-        let size = GetFileVersionInfoSizeW(file.as_ptr(), null_mut());
-        let mut data = vec![0u8; size as usize];
-        if size == 0 || GetFileVersionInfoW(file.as_ptr(), 0, size, data.as_mut_ptr().cast()) == 0 {
-            return None;
-        }
-        let (mut value, mut len) = (null_mut::<c_void>(), 0);
-        let found = VerQueryValueW(data.as_ptr().cast(), wide("\\").as_ptr(), &mut value, &mut len);
-        if found == 0 || (len as usize) < size_of::<VS_FIXEDFILEINFO>() {
-            return None;
-        }
-        let info = value.cast::<VS_FIXEDFILEINFO>().read_unaligned();
-        let halves = |n: u32| [(n >> 16) as u16, n as u16];
-        let ([a, b], [c, d]) = (halves(info.dwFileVersionMS), halves(info.dwFileVersionLS));
-        Some([a, b, c, d])
-    }
+/// Shows a folder in Explorer.
+pub fn open_folder(dir: &Path) {
+    let _ = std::process::Command::new("explorer.exe").arg(dir).spawn(); // nothing to undo if it fails
 }
 
 /// Whether the file is unchanged since a publisher that Windows trusts signed it.

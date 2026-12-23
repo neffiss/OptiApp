@@ -1,16 +1,13 @@
 //! Finds games and installs, updates and removes OptiScaler. Knows nothing about the window.
 use crate::libraries;
 use crate::strings::{t, tf};
-use crate::win;
+use crate::{version, win};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom, Write};
-use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
-use std::os::windows::process::CommandExt;
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -55,6 +52,8 @@ pub struct Game {
     pub libraries: Vec<PathBuf>,
     pub cover: Option<PathBuf>,
     pub hero: Option<PathBuf>,
+    /// On Linux: the folder with the small Windows drive the game runs in.
+    pub prefix: Option<PathBuf>,
     pub installed: Option<Installed>,
 }
 
@@ -106,8 +105,7 @@ impl Game {
 
 pub mod scanner {
     use super::*;
-    use winreg::RegKey;
-    use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+    use crate::stores;
 
     pub const UNKNOWN_ANTI_CHEAT: &str = "Unknown (Custom)"; // the label the public list uses
 
@@ -199,8 +197,7 @@ pub mod scanner {
 
     pub fn scan_all(manual_list: &Path) -> Vec<Game> {
         let mut games: Vec<Game> = Vec::new();
-        let launchers = epic_games().into_iter().chain(gog_games()).chain(ea_games()).chain(ubisoft_games()).chain(battle_net_games()).chain(xbox_games());
-        for mut found in steam_games().into_iter().chain(launchers) {
+        for mut found in steam_games().into_iter().chain(stores::games()) {
             found.root = found.root.components().collect(); // without a trailing slash, so the same folder is recognised
             if games.iter().any(|g| lower(&g.root) == lower(&found.root)) {
                 continue;
@@ -213,6 +210,7 @@ pub mod scanner {
                     last_played: found.last_played,
                     cover: found.cover,
                     hero: found.hero,
+                    prefix: found.prefix,
                     ..game
                 });
             }
@@ -226,9 +224,13 @@ pub mod scanner {
         games
     }
 
+    fn has_folders(path: &Path, part: &str) -> bool {
+        lower(path).replace('\\', "/").contains(part)
+    }
+
     pub fn inspect_exe(exe: &Path) -> Option<Game> {
         // Unreal games: Game\Project\Binaries\Win64\Project-Win64-Shipping.exe, with Game\Engine beside the project.
-        let unreal = exe.ancestors().nth(4).filter(|r| lower(exe).contains(r"\binaries\win") && r.join("Engine").is_dir());
+        let unreal = exe.ancestors().nth(4).filter(|r| has_folders(exe, "/binaries/win") && r.join("Engine").is_dir());
         match unreal.and_then(|r| Some((r, r.file_name()?))) {
             Some((root, name)) => inspect(&name.to_string_lossy(), root, Some(exe)),
             None => inspect(&exe.file_stem()?.to_string_lossy(), exe.parent()?, Some(exe)),
@@ -242,12 +244,12 @@ pub mod scanner {
     }
 
     fn walk(dir: &Path, files: &mut Vec<Entry>) {
-        const REPARSE_POINT: u32 = 0x400; // a link could lead outside the game or in circles
         for item in fs::read_dir(dir).into_iter().flatten().flatten() {
             let Ok(meta) = item.metadata() else { continue };
             if !meta.is_dir() {
                 files.push(Entry { path: item.path(), name: item.file_name().to_string_lossy().to_lowercase(), size: meta.len() });
-            } else if meta.file_attributes() & REPARSE_POINT == 0 {
+            } else if !win::is_link(&meta) {
+                // a link could lead outside the game or in circles
                 walk(&item.path(), files);
             }
         }
@@ -276,7 +278,7 @@ pub mod scanner {
             }
         }
         let best = || {
-            let exes = files.iter().filter(|f| is_game_exe(&f.name) && !lower(&f.path).contains("\\engine\\"));
+            let exes = files.iter().filter(|f| is_game_exe(&f.name) && !has_folders(&f.path, "/engine/"));
             // reversed: max_by_key keeps the last of equals, and the first file found should win
             exes.rev().max_by_key(|f| (installed_dir.is_some() && f.path.parent() == installed_dir, f.name.contains("-shipping"), f.size))
         };
@@ -301,29 +303,25 @@ pub mod scanner {
         })
     }
 
-    pub fn steam_dir() -> Option<PathBuf> {
-        let key = RegKey::predef(HKEY_CURRENT_USER).open_subkey(r"Software\Valve\Steam");
-        let steam: String = key.and_then(|k| k.get_value("SteamPath")).ok()?;
-        Some(PathBuf::from(steam.replace('/', "\\")))
-    }
-
     fn steam_games() -> Vec<Game> {
         let mut games = Vec::new();
-        let Some(steam) = steam_dir() else { return games };
-        let libraries = fs::read_to_string(steam.join(r"steamapps\libraryfolders.vdf")).unwrap_or_default();
-        for library in vdf(&libraries, "path") {
-            let apps = Path::new(&library.replace("\\\\", "\\")).join("steamapps");
+        let Some(steam) = stores::steam_dir() else { return games };
+        let libraries = fs::read_to_string(steam.join("steamapps").join("libraryfolders.vdf")).unwrap_or_default();
+        // Steam from Flatpak writes down its main folder as it sees it itself, so that one is taken from here.
+        for library in [steam.clone()].into_iter().chain(vdf(&libraries, "path").map(|p| p.replace("\\\\", "\\").into())) {
+            let apps = library.join("steamapps");
             for file in fs::read_dir(&apps).into_iter().flatten().flatten() {
                 let file_name = file.file_name().to_string_lossy().into_owned();
                 let Some(id) = file_name.strip_prefix("appmanifest_").and_then(|n| n.strip_suffix(".acf")) else { continue };
                 let Ok(text) = fs::read_to_string(file.path()) else { continue };
                 let (Some(name), Some(dir)) = (vdf(&text, "name").next(), vdf(&text, "installdir").next()) else { continue };
                 let root = apps.join("common").join(dir);
-                if id == "228980" || dir.is_empty() || !root.is_dir() {
-                    continue; // 228980: Steamworks redistributables
+                // Neither Steamworks redistributables nor Proton, which also contains Windows programs.
+                if id == "228980" || dir.is_empty() || !root.is_dir() || root.join("toolmanifest.vdf").exists() {
+                    continue;
                 }
                 let mut artwork = Vec::new();
-                walk(&steam.join(r"appcache\librarycache").join(id), &mut artwork);
+                walk(&steam.join("appcache").join("librarycache").join(id), &mut artwork);
                 games.push(Game {
                     name: name.into(),
                     root,
@@ -333,92 +331,9 @@ pub mod scanner {
                     last_played: vdf(&text, "LastPlayed").next().and_then(|n| n.parse().ok()).filter(|n| *n > 0),
                     cover: art(&artwork, &["library_600x900.jpg", "library_capsule.jpg"]),
                     hero: art(&artwork, &["library_hero.jpg"]),
+                    prefix: Some(apps.join("compatdata").join(id).join("pfx")).filter(|p| p.is_dir()),
                     ..Game::default()
                 });
-            }
-        }
-        games
-    }
-
-    fn epic_games() -> Vec<Game> {
-        let data = std::env::var_os("ProgramData").map(PathBuf::from).unwrap_or_default();
-        let read = |file: fs::DirEntry| {
-            let path = file.path();
-            if path.extension()? != "item" {
-                return None;
-            }
-            let json: Value = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
-            let root = std::path::absolute(json["InstallLocation"].as_str()?).ok()?;
-            let launch = json["AppName"].as_str().map(|id| format!("com.epicgames.launcher://apps/{id}?action=launch&silent=true")).unwrap_or_default();
-            root.is_dir().then_some(Game { name: json["DisplayName"].as_str()?.into(), root, store: "Epic", launch, ..Game::default() })
-        };
-        fs::read_dir(data.join(r"Epic\EpicGamesLauncher\Data\Manifests")).into_iter().flatten().flatten().filter_map(read).collect()
-    }
-
-    fn gog_games() -> Vec<Game> {
-        let Ok(key) = RegKey::predef(HKEY_LOCAL_MACHINE).open_subkey(r"SOFTWARE\WOW6432Node\GOG.com\Games") else { return Vec::new() };
-        let read = |id: io::Result<String>| {
-            let game = key.open_subkey(id.ok()?).ok()?;
-            let root = PathBuf::from(game.get_value::<String, _>("path").ok()?);
-            root.is_dir().then_some(Game { name: game.get_value("gameName").ok()?, root, store: "GOG", ..Game::default() })
-        };
-        key.enum_keys().filter_map(read).collect()
-    }
-
-    /// Every subkey of a registry key, with its name.
-    fn subkeys(path: &str) -> Vec<(String, RegKey)> {
-        let Ok(key) = RegKey::predef(HKEY_LOCAL_MACHINE).open_subkey(path) else { return Vec::new() };
-        key.enum_keys().flatten().filter_map(|name| Some((name.clone(), key.open_subkey(name).ok()?))).collect()
-    }
-
-    fn folder_name(root: &Path) -> Option<String> {
-        Some(root.file_name()?.to_string_lossy().into_owned())
-    }
-
-    fn ea_games() -> Vec<Game> {
-        let read = |(name, key): (String, RegKey)| {
-            let root = PathBuf::from(key.get_value::<String, _>("Install Dir").ok()?);
-            let name = key.get_value("DisplayName").unwrap_or(name);
-            root.is_dir().then_some(Game { name, root, store: "EA", ..Game::default() })
-        };
-        [r"SOFTWARE\WOW6432Node\EA Games", r"SOFTWARE\EA Games"].into_iter().flat_map(subkeys).filter_map(read).collect()
-    }
-
-    fn ubisoft_games() -> Vec<Game> {
-        let read = |(id, key): (String, RegKey)| {
-            let root = PathBuf::from(key.get_value::<String, _>("InstallDir").ok()?.replace('/', "\\"));
-            let game = Game { name: folder_name(&root)?, store: "Ubisoft", launch: format!("uplay://launch/{id}/0"), ..Game::default() };
-            root.is_dir().then_some(Game { root, ..game })
-        };
-        subkeys(r"SOFTWARE\WOW6432Node\Ubisoft\Launcher\Installs").into_iter().filter_map(read).collect()
-    }
-
-    fn battle_net_games() -> Vec<Game> {
-        let read = |(_, key): (String, RegKey)| {
-            let text = |value| key.get_value::<String, _>(value).ok();
-            let (name, root) = (text("DisplayName")?, PathBuf::from(text("InstallLocation")?));
-            let is_game = text("Publisher")?.starts_with("Blizzard") && name != "Battle.net";
-            (is_game && root.is_dir()).then_some(Game { name, root, store: "Battle.net", ..Game::default() })
-        };
-        subkeys(r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall").into_iter().filter_map(read).collect()
-    }
-
-    /// Each drive with Xbox games has a .GamingRoot file: "RGBX", a count, then the folder as UTF-16.
-    pub fn gaming_root(file: &[u8]) -> Option<String> {
-        let units = file.strip_prefix(b"RGBX")?.get(4..)?.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]]));
-        let folder = String::from_utf16(&units.take_while(|c| *c != 0).collect::<Vec<_>>()).ok()?;
-        (!folder.is_empty() && !folder.contains("..")).then_some(folder)
-    }
-
-    fn xbox_games() -> Vec<Game> {
-        let mut games = Vec::new();
-        for drive in ('A'..='Z').map(|c| PathBuf::from(format!("{c}:\\"))) {
-            let Some(folder) = fs::read(drive.join(".GamingRoot")).ok().and_then(|f| gaming_root(&f)) else { continue };
-            for item in fs::read_dir(drive.join(folder)).into_iter().flatten().flatten() {
-                let root = item.path().join("Content");
-                if root.join("MicrosoftGame.config").is_file() {
-                    games.push(Game { name: item.file_name().to_string_lossy().into_owned(), root, store: "Xbox", ..Game::default() });
-                }
             }
         }
         games
@@ -498,7 +413,7 @@ pub mod installer {
 
     pub fn installed(dir: &Path) -> Option<Installed> {
         let (version, records) = read_manifest(dir).ok()?;
-        let dll = records.iter().map(|r| r.path.as_str()).find(|p| DLL_NAMES.contains(p)).unwrap_or(DLL_NAMES[0]).to_string();
+        let dll = records.iter().find_map(|r| DLL_NAMES.into_iter().find(|n| n.eq_ignore_ascii_case(&r.path))).unwrap_or(DLL_NAMES[0]).to_string();
         Some(Installed { version, dll, settings: ini::read(dir) })
     }
 
@@ -527,7 +442,7 @@ pub mod installer {
     /// Call before changing an existing install: a running game would otherwise leave it half removed.
     pub fn ensure_not_in_use(dir: &Path) -> Result<()> {
         for record in read_manifest(dir)?.1.iter().filter(|r| r.kind != 'D') {
-            match File::options().read(true).write(true).share_mode(0).open(dir.join(&record.path)) {
+            match win::open_alone(&dir.join(&record.path)) {
                 Err(e) if in_use(&e) => return Err(t("Oyunun dosyaları kullanımda. Oyunu kapatıp tekrar dene.").into()),
                 Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e.into()),
                 _ => {}
@@ -538,7 +453,7 @@ pub mod installer {
 
     /// Another program has the file open or locked.
     pub fn in_use(e: &io::Error) -> bool {
-        matches!(e.raw_os_error(), Some(32 | 33))
+        cfg!(windows) && matches!(e.raw_os_error(), Some(32 | 33))
     }
 
     pub fn is_x64(exe: &Path) -> io::Result<bool> {
@@ -562,7 +477,7 @@ pub mod installer {
         if dir.join(MANIFEST).exists() {
             return None;
         }
-        let is_opti = |n: &&str| win::original_file_name(&dir.join(n)).is_some_and(|o| o.eq_ignore_ascii_case("OptiScaler.dll"));
+        let is_opti = |n: &&str| version::original_file_name(&find(dir, n)).is_some_and(|o| o.eq_ignore_ascii_case("OptiScaler.dll"));
         DLL_NAMES.into_iter().chain(["OptiScaler.asi"]).find(is_opti)
     }
 
@@ -570,11 +485,11 @@ pub mod installer {
     pub fn occupied(dir: &Path) -> Vec<(&'static str, String)> {
         let ours = created_or_replaced(dir);
         let owner = |n: &'static str| {
-            let file = dir.join(n);
+            let file = find(dir, n);
             if !file.exists() || ours.contains(&lower(&file)) {
                 return None;
             }
-            let original = win::original_file_name(&file).unwrap_or_default();
+            let original = version::original_file_name(&file).unwrap_or_default();
             let known = [("reshade", "ReShade"), ("specialk", "Special K"), ("dxvk", "DXVK"), ("enb", "ENB")];
             let mod_name = known.iter().find(|(key, _)| original.to_lowercase().contains(key)).map(|(_, name)| name.to_string());
             Some((n, mod_name.unwrap_or_default()))
@@ -586,6 +501,30 @@ pub mod installer {
     pub fn created_or_replaced(dir: &Path) -> HashSet<String> {
         let records = read_manifest(dir).map(|m| m.1).unwrap_or_default();
         records.iter().filter(|r| r.kind != 'D').map(|r| lower(&dir.join(&r.path))).collect()
+    }
+
+    /// A file in the folder by its name. Windows ignores upper and lower case, so on Linux the game may spell it differently.
+    pub fn find(dir: &Path, name: &str) -> PathBuf {
+        let exact = dir.join(name);
+        if cfg!(windows) || exact.exists() {
+            return exact;
+        }
+        let same = |item: &fs::DirEntry| item.file_name().to_string_lossy().eq_ignore_ascii_case(name);
+        fs::read_dir(dir).into_iter().flatten().flatten().find(same).map_or(exact, |item| item.path())
+    }
+
+    /// The full path of a file in a record, or None when it leads outside the folder.
+    pub fn inside(root: &Path, file: &str) -> Option<PathBuf> {
+        let file = if cfg!(windows) { file.into() } else { file.replace('\\', "/") };
+        let path = std::path::absolute(root.join(file)).ok()?; // resolves ".." only on Windows
+        let mut below = path.strip_prefix(root).ok()?.components().peekable();
+        (below.peek().is_some() && below.all(|c| matches!(c, Component::Normal(_)))).then_some(path)
+    }
+
+    /// What Proton needs to load our file instead of its own: a line for Steam's launch options, or an environment variable elsewhere.
+    pub fn launch_option(dll: &str, is_steam: bool) -> String {
+        let name = dll.trim_end_matches(".dll");
+        if is_steam { format!("WINEDLLOVERRIDES={name}=n,b %command%") } else { format!("WINEDLLOVERRIDES={name}=n,b") }
     }
 
     pub fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
@@ -633,7 +572,8 @@ pub mod installer {
         let target = |file: &Path| {
             let name = file.to_string_lossy();
             let skip = name.starts_with("!!") || name.to_lowercase().starts_with("setup_");
-            (!skip).then(|| if name.eq_ignore_ascii_case("OptiScaler.dll") { dll_name.to_string() } else { name.into_owned() })
+            let name = if name.eq_ignore_ascii_case("OptiScaler.dll") { dll_name } else { &name };
+            (!skip).then(|| find(dir, name).strip_prefix(dir).map_or_else(|_| name.into(), |n| n.to_string_lossy().into_owned()))
         };
         let copies: Vec<(PathBuf, String)> = files.iter().filter_map(|f| Some((package.join(f), target(f)?))).collect();
         let is_kept_ini = |name: &str| keep_ini && name.eq_ignore_ascii_case(INI);
@@ -681,10 +621,7 @@ pub mod installer {
         let root = std::path::absolute(dir)?;
         let mut records = Vec::new();
         for r in read_manifest(dir)?.1 {
-            let path = std::path::absolute(root.join(&r.path))?; // also resolves ".."
-            if path == root || !path.starts_with(&root) {
-                return Err(tf("Geçersiz kayıt: {0}", &[&r.path]).into());
-            }
+            let path = inside(&root, &r.path).ok_or_else(|| tf("Geçersiz kayıt: {0}", &[&r.path]))?;
             records.push((r, path));
         }
         for (r, path) in records.iter().filter(|(r, _)| r.kind != 'D') {
@@ -938,7 +875,6 @@ pub mod package {
         versions(cache).filter(usable).max_by_key(|p| fs::metadata(p).and_then(|m| m.created()).ok())
     }
 
-    // shortcut: relies on Windows' own tar.exe, which opens .7z on Windows 11; bundle an extractor to support Windows 10.
     pub fn extract(archive: &Path, target: &Path) -> Result<()> {
         let mut temp = target.as_os_str().to_owned();
         temp.push(".partial"); // renamed only when complete
@@ -947,18 +883,10 @@ pub mod package {
             fs::remove_dir_all(&temp)?;
         }
         fs::create_dir_all(&temp)?;
-        const NO_WINDOW: u32 = 0x0800_0000;
-        let result = Command::new(system_dir().join("tar.exe")).arg("-xf").arg(archive).arg("-C").arg(&temp).creation_flags(NO_WINDOW).output()?;
-        if !result.status.success() {
-            return Err(tf("Arşiv açılamadı: {0}", &[&String::from_utf8_lossy(&result.stderr)]).into());
-        }
+        win::unpack(archive, &temp).map_err(|e| tf("Arşiv açılamadı: {0}", &[&e]))?;
         if !temp.join("OptiScaler.dll").exists() {
             return Err(t("Arşivde OptiScaler.dll yok.").into());
         }
         Ok(fs::rename(temp, target)?)
-    }
-
-    pub fn system_dir() -> PathBuf {
-        PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into())).join("System32")
     }
 }

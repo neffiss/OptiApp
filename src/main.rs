@@ -1,41 +1,46 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
+#![cfg_attr(not(windows), allow(dead_code))] // features that only Windows has stay unused there
 //! The window. Slow work runs on another thread, which reports back with `Msg`.
 mod care;
 mod core;
 mod crash;
+mod keys;
 mod libraries;
 mod pages;
 mod play;
 mod settings;
+#[cfg_attr(windows, path = "stores_windows.rs")]
+#[cfg_attr(not(windows), path = "stores_linux.rs")]
+mod stores;
 mod strings;
 #[cfg(test)]
 mod tests;
 mod system;
 mod tray;
+mod version;
 mod widgets;
+#[cfg_attr(not(windows), path = "linux.rs")]
 mod win;
 
 use crate::crash::Crash;
 use crate::core::{Error, Game, Result, anti_cheat_list, installer, package, scanner};
 use crate::libraries::Library;
 use crate::play::{Measurement, Profile};
-use eframe::egui::{self, Align, Color32, CornerRadius, FontFamily, FontId, Frame, Layout, Margin, Pos2, Rect, Response, RichText, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2, WidgetInfo, accesskit, pos2, vec2};
 use image::RgbaImage;
-use pages::{Details, Filter, Page, Tab};
+use pages::{BAND, Details, Filter, Page, Tab};
+use rune::{App as Window, AppHandle, AppSpec, CloseResponse, Color, ColorScheme, CpuFirst, Cx, El, FileDialogOptions, Label, Pixels, PointerButton, TextEdit, Titlebar, Tray, Tx, col, el, row, text};
+use rune_kit::{Kit, SelectState};
 use settings::{PRESETS, SETTINGS, Setting};
-use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::ops::Range;
+use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
-use std::sync::{Arc, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 use strings::{ENGLISH, t, tf};
-use widgets::{BACKGROUND, SIDE, set_fonts, set_style, show_dialog, toast};
-
 
 // What each file name is in Windows, and when to pick it. Same order as installer::DLL_NAMES.
 const DLL_HELP: [&str; 7] = [
@@ -48,8 +53,11 @@ const DLL_HELP: [&str; 7] = [
     "Windows'un web istekleri (HTTP) kitaplığı. Sunucuyla konuşan bazı oyunlar yükler.\nNe zaman: Yedek seçenek, wininet.dll de işe yaramadıysa.",
 ];
 
+/// Linux only: Proton loads its own files unless it is told otherwise.
+const LAUNCH_HELP: &str = "Oyunun OptiScaler'ı yüklemesi için bu satır gerekli. Steam: oyunun Özellikler > Başlatma Seçenekleri alanına yapıştır. Heroic: oyunun ayarlarında ortam değişkeni olarak ekle.";
+
 fn data(file: &str) -> PathBuf {
-    PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join("OptiApp").join(file)
+    win::data_dir().join("OptiApp").join(file)
 }
 
 /// Remembers a choice; without write access it still works until the app closes.
@@ -57,34 +65,16 @@ fn save(file: &str, text: &str) {
     let _ = fs::create_dir_all(data("")).and_then(|()| fs::write(data(file), text));
 }
 
-// While the user picks a menu key, key presses go here instead of to the window: egui does not report every key.
-static CHOOSING_KEY: AtomicBool = AtomicBool::new(false);
-static PRESSED_KEY: AtomicU8 = AtomicU8::new(0);
-static CONTEXT: OnceLock<egui::Context> = OnceLock::new();
-
-/// Returns true when the message was a key press meant for the menu key button.
-fn catch_key(message: u32, key: usize, details: isize) -> bool {
-    const KEY_DOWN: [u32; 2] = [0x100, 0x104]; // WM_KEYDOWN and WM_SYSKEYDOWN
-    if !KEY_DOWN.contains(&message) || !CHOOSING_KEY.load(Ordering::Relaxed) {
-        return false;
-    }
-    let is_repeat = details & (1 << 30) != 0; // the Enter that pressed the button may still be held down
-    let is_modifier = matches!(key, 0x10..=0x12 | 0x5B | 0x5C | 0xA0..=0xA5 | 0xE5);
-    if !is_repeat && !is_modifier {
-        PRESSED_KEY.store(key as u8, Ordering::Relaxed);
-        CONTEXT.get().inspect(|ctx| ctx.request_repaint());
-    }
-    true
-}
-
 enum Msg {
     Found(Vec<Game>, Option<anti_cheat_list::List>),
     Added(Box<Game>),
-    Cover(PathBuf, Option<RgbaImage>),
+    /// The picture and its mood colour.
+    Cover(PathBuf, Option<RgbaImage>, Option<[u8; 3]>),
     Hero(PathBuf, Option<RgbaImage>),
     Status(String),
     Progress(f32),
     Ask(Dialog),
+    Copy(String),
     Done(Result<String>),
     VersionChecked(bool),
     NewApp(String),
@@ -93,7 +83,6 @@ enum Msg {
     Crashes(PathBuf, std::result::Result<Vec<Crash>, String>, bool),
     Started,
     GameEnded(Result<()>),
-    Tray(tray::Event),
 }
 
 #[derive(Default)]
@@ -103,7 +92,6 @@ struct Dialog {
     yes: &'static str,
     no: Option<&'static str>, // None: a plain notice
     reply: Option<Sender<bool>>,
-    shown: bool,
 }
 
 fn notice(title: &str, text: String) -> Dialog {
@@ -113,19 +101,17 @@ fn notice(title: &str, text: String) -> Dialog {
 /// The working thread's connection to the window.
 #[derive(Clone)]
 struct Reporter {
-    tx: Sender<Msg>,
-    ctx: egui::Context,
+    app: AppHandle<App>,
 }
 
 impl Reporter {
     fn send(&self, msg: Msg) {
-        let _ = self.tx.send(msg); // fails only while the app is closing
-        self.ctx.request_repaint();
+        self.app.update(move |s, tx| s.receive(msg, tx));
     }
 
     fn ask(&self, title: String, text: &'static str, yes: &'static str) -> bool {
         let (reply, answer) = channel();
-        self.send(Msg::Ask(Dialog { title, text: t(text).into(), yes, no: Some("Vazgeç"), reply: Some(reply), shown: false }));
+        self.send(Msg::Ask(Dialog { title, text: t(text).into(), yes, no: Some("Vazgeç"), reply: Some(reply) }));
         answer.recv().unwrap_or(false)
     }
 
@@ -150,14 +136,22 @@ fn explain(error: &Error) -> String {
 enum Cover {
     Unloaded,
     Loading,
-    Ready(Option<egui::TextureHandle>),
+    Ready(Option<Pixels>),
 }
 
 struct Row {
     game: Game,
     cover: Cover,
+    tint: Option<Color>, // the mood of its cover
 }
 
+/// The game played last, shown large above the others.
+struct Spotlight {
+    exe: PathBuf,
+    art: Option<Pixels>,
+}
+
+#[derive(Clone)]
 enum Action {
     Select(PathBuf),
     English(bool),
@@ -171,14 +165,13 @@ enum Action {
     ChooseKey(bool),
     Dll(usize),
     Answer(bool),
-    Search(String),
     Play,
+    PlayGame(PathBuf),
     Choose(&'static Setting, usize),
     ResetSettings,
     CopySettings,
     Preset(usize),
     CopyCode(String),
-    Code(String),
     ApplyCode,
     Tab(Tab),
     Favorite,
@@ -198,39 +191,53 @@ enum Action {
     StayInTray(bool),
 }
 
+impl Action {
+    /// Starts a job or changes what a running one works on.
+    fn needs_idle(&self) -> bool {
+        use Action::*;
+        !matches!(self, Select(_) | English(_) | OpenFolder | Dll(_) | Answer(_) | CopyCode(_) | Tab(_) | Favorite | Hide | Filter(_) | Page(_) | Advanced | OpenAddress(_) | StayInTray(_) | ChooseKey(false))
+    }
+}
+
 struct App {
     reporter: Reporter,
-    rx: Receiver<Msg>,
+    kit: Kit,
+    lists: HashMap<&'static str, SelectState>, // the drop-down lists that were opened
+    closed_list: SelectState,
+    tray: Option<Tray>,
     rows: Vec<Row>,
     selected: PathBuf, // the selected game's exe
     shown: PathBuf,    // the game whose banner is loaded
-    hero: Option<egui::TextureHandle>,
+    spotlight: Option<Spotlight>,
+    hero: Option<Pixels>,
     anti_cheat_list: Option<anti_cheat_list::List>, // None when unavailable
     dll: usize,
     menu_key: u8,
+    choosing_key: bool,
     status: String,
     progress: Option<f32>,
     busy: bool,
     dialog: Option<Dialog>,
     version_check_failed: bool,
-    search: String,
+    search: TextEdit,
     tab: Tab,
     details: Details,
     watch: Sender<Game>,
-    code: String,
+    code: TextEdit,
     favorites: HashSet<String>,
     hidden: HashSet<String>,
     page: Page,
     filter: Filter,
     advanced: bool,
     art: Sender<Art>,
-    wanted: RefCell<Vec<PathBuf>>, // games whose cover is on screen
-    toast: (String, Instant),      // the last status and when it appeared
+    visible: Range<usize>, // the covers on screen, counted among the games shown
+    scale: f32,
+    announced: String, // the last status and when it appeared
+    status_since: Instant,
     checks: Vec<system::Check>,
     shader_cache: u64,
     rates: Vec<u32>, // of the main screen
     stay_in_tray: bool,
-    quitting: bool,
     playing: Option<String>, // the game whose profile is applied
     new_app: Option<String>,
 }
@@ -279,39 +286,33 @@ fn watch_game(games: &Receiver<Game>, reporter: &Reporter) {
     }
 }
 
-/// A second copy of the app must not end the profile of a game that the first one started.
-fn is_only_copy() -> bool {
-    let name = std::env::current_exe().ok().and_then(|exe| Some(exe.file_name()?.to_ascii_lowercase()));
-    win::processes().iter().filter(|(_, path)| path.file_name().map(|n| n.to_ascii_lowercase()) == name).count() <= 1
-}
+const APP_ID: &str = "io.github.neffiss.OptiApp";
 
 fn main() {
-    let icon = std::env::current_exe().ok().and_then(|exe| win::exe_icon(&exe));
-    let mut viewport = egui::ViewportBuilder::default().with_title("OptiApp").with_inner_size([1180.0, 780.0]).with_min_inner_size([860.0, 580.0]);
-    if let Some(icon) = icon {
-        viewport = viewport.with_icon(egui::IconData { width: icon.width(), height: icon.height(), rgba: icon.into_raw() });
+    rune::set_app_id(APP_ID);
+    #[cfg(windows)]
+    rune::set_app_icon_resource(1); // see build.rs
+    // A second copy must not end the profile of a game that the first one started; it brings the first one's window up.
+    if !rune::single_instance(APP_ID) {
+        return;
     }
-    let options = eframe::NativeOptions {
-        viewport,
-        centered: true,
-        event_loop_builder: Some(Box::new(|builder| {
-            use winit::platform::windows::EventLoopBuilderExtWindows;
-            builder.with_msg_hook(|msg| {
-                // SAFETY: winit passes a pointer to the Windows MSG it just received.
-                let msg = unsafe { &*msg.cast::<windows_sys::Win32::UI::WindowsAndMessaging::MSG>() };
-                catch_key(msg.message, msg.wParam, msg.lParam)
-            });
-        })),
-        ..Default::default()
-    };
-    if let Err(e) = eframe::run_native("OptiApp", options, Box::new(|cc| Ok(Box::new(App::new(cc)?)))) {
-        win::error_box(&e.to_string());
-    }
+    rune::set_labels(|label| match label {
+        Label::Minimize => Some(t("Küçült").into()),
+        Label::Maximize => Some(t("Ekranı kapla").into()),
+        Label::Restore => Some(t("Önceki boyut").into()),
+        Label::Close => Some(t("Kapat").into()),
+        _ => None,
+    });
+    let spec = AppSpec { min_size: Some((900.0, 600.0)), poll: Some(App::poll), on_key: Some(App::key_down), ..AppSpec::without_init("OptiApp", (1200.0, 800.0), App::view) };
+    let window = Window::new(spec).centered().titlebar(Titlebar::new(BAND)).color_scheme(ColorScheme::Dark).keep_running();
+    // Drawing with the processor keeps the app at a fraction of the memory that a graphics driver takes.
+    let window = window.cpu_first(CpuFirst::Only).on_close_request(App::close_requested).on_quit(|s, _| s.clean_up());
+    let handle = window.handle();
+    window.init(move || App::new(handle)).run();
 }
 
-fn color_image(image: &RgbaImage) -> egui::ColorImage {
-    egui::ColorImage::from_rgba_unmultiplied([image.width() as usize, image.height() as usize], image.as_raw())
-}
+/// How long the last status stays on screen.
+const TOAST: Duration = Duration::from_secs(5);
 
 /// Covers beyond this many are dropped again when they are out of sight.
 const MAX_COVERS: usize = 60;
@@ -319,7 +320,8 @@ const MAX_COVERS: usize = 60;
 enum Art {
     /// The game's program, its store cover and the wanted width.
     Cover(PathBuf, Option<PathBuf>, u32),
-    Hero(PathBuf, Option<PathBuf>),
+    /// The game's program, its wide picture and its store cover.
+    Hero(PathBuf, Option<PathBuf>, Option<PathBuf>),
 }
 
 /// Reads pictures beside the window and shrinks them to the size they are shown at. Artwork is decoration, so a damaged file is simply skipped.
@@ -331,30 +333,25 @@ fn load_art(requests: &Receiver<Art>, reporter: &Reporter) {
             Art::Cover(exe, file, width) => {
                 let cover = open(file).map(|i| i.resize_to_fill(width, width * 3 / 2, Triangle).to_rgba8());
                 let cover = cover.or_else(|| win::exe_icon(&exe));
-                Msg::Cover(exe, cover)
+                let tint = cover.as_ref().and_then(mood);
+                Msg::Cover(exe, cover, tint)
             }
-            Art::Hero(exe, file) => Msg::Hero(exe, open(file).map(|i| if i.width() > 1280 { i.resize(1280, 1280, Triangle) } else { i }.to_rgba8())),
+            Art::Hero(exe, wide, cover) => {
+                let wide = open(wide).map(|i| if i.width() > 1280 { i.resize(1280, 1280, Triangle) } else { i }.to_rgba8());
+                // Without a wide picture a blurred cover sets the mood; this small it stays soft when enlarged.
+                let blurred = || open(cover).map(|i| image::imageops::blur(&i.resize_to_fill(96, 36, Triangle).to_rgba8(), 4.0));
+                Msg::Hero(exe, wide.or_else(blurred))
+            }
         });
     }
 }
 
 impl App {
-    fn new(cc: &eframe::CreationContext) -> Result<Self> {
-        let ctx = &cc.egui_ctx;
-        let _ = CONTEXT.set(ctx.clone());
-        set_fonts(ctx)?;
-        set_style(ctx);
-        let mut window = 0;
-        if let Ok(raw_window_handle::RawWindowHandle::Win32(handle)) = raw_window_handle::HasWindowHandle::window_handle(cc).map(|h| h.as_raw()) {
-            win::dark_title_bar(handle.hwnd.get());
-            window = handle.hwnd.get();
-        }
+    fn new(handle: AppHandle<App>) -> Self {
         let language = fs::read_to_string(data("language.txt"));
         ENGLISH.store(language.map_or_else(|_| !win::is_turkish(), |l| l == "en"), Ordering::Relaxed);
-        let (tx, rx) = channel();
-        let reporter = Reporter { tx, ctx: ctx.clone() };
-        let for_tray = reporter.clone();
-        tray::start(window, move |event| for_tray.send(Msg::Tray(event)));
+        let tray = tray::start(handle.clone());
+        let reporter = Reporter { app: handle };
         let (watch, watched) = channel();
         let for_watcher = reporter.clone();
         thread::spawn(move || watch_game(&watched, &for_watcher));
@@ -363,41 +360,47 @@ impl App {
         thread::spawn(move || load_art(&requests, &for_art));
         let mut app = App {
             reporter,
-            rx,
+            kit: widgets::theme(),
+            lists: HashMap::new(),
+            closed_list: SelectState::default(),
+            tray,
             rows: Vec::new(),
             selected: PathBuf::new(),
             shown: PathBuf::new(),
             hero: None,
+            spotlight: None,
             anti_cheat_list: None,
             dll: 0,
             menu_key: installer::parse_key(&fs::read_to_string(data("menukey.txt")).unwrap_or_default()),
+            choosing_key: false,
             status: String::new(),
             progress: None,
             busy: false,
             dialog: None,
             version_check_failed: false,
-            search: String::new(),
+            search: TextEdit::new(""),
             tab: Tab::Overview,
             details: Details::default(),
             watch,
-            code: String::new(),
+            code: TextEdit::new(""),
             favorites: read_set("favorites.txt"),
             hidden: read_set("hidden.txt"),
             page: Page::Library,
             filter: Filter::All,
             advanced: false,
             art,
-            wanted: RefCell::default(),
-            toast: (String::new(), Instant::now()),
+            visible: 0..0,
+            scale: 1.0,
+            announced: String::new(),
+            status_since: Instant::now(),
             checks: Vec::new(),
             shader_cache: 0,
             rates: win::screens().into_iter().find(|s| s.is_main).map(|s| s.rates).unwrap_or_default(),
             stay_in_tray: data("tray.txt").exists(),
-            quitting: false,
             playing: None,
             new_app: None,
         };
-        if data("undo.txt").exists() && is_only_copy() {
+        if data("undo.txt").exists() {
             play::undo_leftover(&data("undo.txt")); // the PC or the app stopped while a game ran
         }
         app.rescan();
@@ -407,7 +410,7 @@ impl App {
                 reporter.send(Msg::NewApp(version));
             }
         });
-        Ok(app)
+        app
     }
 
     /// Runs one job at a time; the window is disabled until it ends.
@@ -445,27 +448,87 @@ impl App {
         thread::spawn(move || reporter.send(Msg::VersionChecked(package::check_latest().is_ok())));
     }
 
-    fn texture(&self, name: &str, image: &RgbaImage) -> egui::TextureHandle {
-        self.reporter.ctx.load_texture(name, color_image(image), egui::TextureOptions::LINEAR)
-    }
-
     /// Asks for the covers that came into view and lets go of those far away.
     fn load_covers(&mut self) {
-        let wanted: HashSet<PathBuf> = self.wanted.take().into_iter().collect();
-        let width = (160.0 * self.reporter.ctx.pixels_per_point()).round() as u32;
+        let shown = self.shown_games();
+        let wanted: HashSet<usize> = self.visible.clone().filter_map(|i| shown.get(i).copied()).collect();
+        let width = (190.0 * self.scale).round() as u32;
         let mut loaded = self.rows.iter().filter(|r| matches!(r.cover, Cover::Ready(_))).count();
-        for row in &mut self.rows {
+        for (i, row) in self.rows.iter_mut().enumerate() {
             match row.cover {
-                Cover::Unloaded if wanted.contains(&row.game.exe) => {
+                Cover::Unloaded if wanted.contains(&i) => {
                     row.cover = Cover::Loading;
                     let _ = self.art.send(Art::Cover(row.game.exe.clone(), row.game.cover.clone(), width));
                 }
-                Cover::Ready(_) if loaded > MAX_COVERS && !wanted.contains(&row.game.exe) => {
+                Cover::Ready(_) if loaded > MAX_COVERS && !wanted.contains(&i) => {
                     row.cover = Cover::Unloaded;
                     loaded -= 1;
                 }
                 _ => {}
             }
+        }
+    }
+
+    /// After every change: shows a new status for a while and loads the covers in view.
+    fn settle(&mut self, tx: &mut Tx) {
+        if self.busy || self.announced != self.status {
+            self.announced.clone_from(&self.status);
+            self.status_since = Instant::now();
+            tx.wake_after(TOAST);
+        }
+        self.scale = tx.scale();
+        if self.page == Page::Library {
+            self.load_covers();
+        }
+    }
+
+    /// Runs when a wait set with `wake_after` ends; `true` draws the window again.
+    fn poll(&mut self, _time: f64, tx: &mut Tx) -> bool {
+        if self.busy || self.status.is_empty() {
+            return false;
+        }
+        let left = TOAST.saturating_sub(self.status_since.elapsed());
+        if !left.is_zero() {
+            tx.wake_after(left);
+        }
+        left.is_zero()
+    }
+
+    fn close_requested(&mut self, tx: &mut Tx) -> CloseResponse {
+        if self.busy && self.dialog.is_none() {
+            self.status = t("İşlem sürüyor, bitince kapatabilirsin.").into();
+            self.settle(tx);
+            return CloseResponse::Defer;
+        }
+        // While a profile is applied the app has to stay to put everything back. Starting it again opens the window.
+        if self.playing.is_none() && !(self.stay_in_tray && self.tray.is_some()) {
+            self.clean_up();
+            tx.quit();
+        }
+        CloseResponse::Close
+    }
+
+    /// From the menu next to the clock.
+    fn quit(&mut self, tx: &mut Tx) {
+        if self.busy && self.dialog.is_none() {
+            self.status = t("İşlem sürüyor, bitince kapatabilirsin.").into();
+            return self.settle(tx);
+        }
+        self.clean_up();
+        tx.quit();
+    }
+
+    fn play_from_tray(&mut self, exe: &Path, tx: &mut Tx) {
+        if let Some(game) = self.rows.iter().map(|r| &r.game).find(|g| g.exe == exe).cloned() {
+            self.play(game);
+            self.settle(tx);
+        }
+    }
+
+    fn clean_up(&mut self) {
+        self.tray = None; // Windows would otherwise show the icon until the mouse passes over it
+        if self.playing.take().is_some() {
+            play::undo_leftover(&data("undo.txt"));
         }
     }
 
@@ -482,6 +545,7 @@ impl App {
         if self.selected_game().is_none() && self.page == Page::Game {
             self.page = Page::Library;
         }
+        self.choose_spotlight();
         let Some(game) = self.selected_game().cloned() else { return };
         let changed = self.shown != self.selected;
         let crashes = self.details.crashes.take().filter(|_| !changed);
@@ -494,16 +558,34 @@ impl App {
         if changed {
             self.shown = self.selected.clone();
             let _ = self.watch.send(game.clone());
-            self.hero = None;
-            let _ = self.art.send(Art::Hero(game.exe, game.hero));
+            self.hero = self.spotlight.as_ref().filter(|s| s.exe == game.exe).and_then(|s| s.art.clone());
+            if self.hero.is_none() {
+                let _ = self.art.send(Art::Hero(game.exe, game.hero, game.cover));
+            }
         }
     }
 
-    fn receive(&mut self, msg: Msg) {
+    fn choose_spotlight(&mut self) {
+        let shown = self.rows.iter().map(|r| &r.game).filter(|g| g.hero.is_some() && !self.is_hidden(g));
+        let last = shown.filter(|g| g.last_played.is_some()).max_by_key(|g| g.last_played);
+        if last.map(|g| &g.exe) == self.spotlight.as_ref().map(|s| &s.exe) {
+            return;
+        }
+        if let Some(game) = last {
+            let _ = self.art.send(Art::Hero(game.exe.clone(), game.hero.clone(), game.cover.clone()));
+        }
+        self.spotlight = last.map(|g| Spotlight { exe: g.exe.clone(), art: None });
+    }
+
+    fn receive(&mut self, msg: Msg, tx: &mut Tx) {
         match msg {
             Msg::Found(found, list) => {
-                let mut covers: HashMap<PathBuf, Cover> = self.rows.drain(..).map(|r| (r.game.exe, r.cover)).collect();
-                self.rows = found.into_iter().map(|game| Row { cover: covers.remove(&game.exe).unwrap_or(Cover::Unloaded), game }).collect();
+                let mut covers: HashMap<PathBuf, _> = self.rows.drain(..).map(|r| (r.game.exe, (r.cover, r.tint))).collect();
+                let row = |game: Game| {
+                    let (cover, tint) = covers.remove(&game.exe).unwrap_or((Cover::Unloaded, None));
+                    Row { game, cover, tint }
+                };
+                self.rows = found.into_iter().map(row).collect();
                 self.anti_cheat_list = list;
             }
             Msg::Added(mut game) => {
@@ -511,19 +593,28 @@ impl App {
                     scanner::add_listed(&mut game, list);
                 }
                 (self.selected, self.page, self.tab) = (game.exe.clone(), Page::Game, Tab::Overview);
-                self.rows.push(Row { game: *game, cover: Cover::Unloaded });
+                self.rows.push(Row { game: *game, cover: Cover::Unloaded, tint: None });
             }
-            Msg::Cover(exe, image) => {
-                let texture = image.map(|i| self.texture("cover", &i));
+            Msg::Cover(exe, image, tint) => {
+                let pixels = image.map(pixels);
                 if let Some(row) = self.rows.iter_mut().find(|r| r.game.exe == exe) {
-                    row.cover = Cover::Ready(texture);
+                    row.cover = Cover::Ready(pixels);
+                    row.tint = tint.map(|[r, g, b]| Color::srgb_u8(r, g, b));
                 }
             }
-            Msg::Hero(exe, image) if exe == self.shown => self.hero = image.map(|i| self.texture("hero", &i)),
-            Msg::Hero(..) => {} // another game was opened meanwhile
+            Msg::Hero(exe, image) => {
+                let art = image.map(pixels);
+                if let Some(spotlight) = self.spotlight.as_mut().filter(|s| s.exe == exe) {
+                    spotlight.art.clone_from(&art);
+                }
+                if exe == self.shown {
+                    self.hero = art; // otherwise another game was opened meanwhile
+                }
+            }
             Msg::Status(text) => self.status = text,
             Msg::Progress(part) => self.progress = Some(part),
             Msg::Ask(dialog) => self.dialog = Some(dialog),
+            Msg::Copy(text) => tx.copy(text),
             Msg::Done(result) => {
                 self.busy = false;
                 self.progress = None;
@@ -533,19 +624,21 @@ impl App {
                     title.into()
                 });
                 self.refresh();
+                if self.page == Page::System && self.checks.is_empty() {
+                    self.check_system(); // the page was opened while another job ran
+                }
             }
             Msg::NewApp(version) => self.new_app = Some(version),
             Msg::Checked(checks, shader_cache) => (self.checks, self.shader_cache) = (checks, shader_cache),
             Msg::Crashes(exe, found, has_new) => {
-                if exe != self.selected {
-                    return;
+                if exe == self.selected {
+                    if has_new {
+                        self.status = t("Oyun çöktü, raporu incelendi.").into();
+                        self.tab = Tab::Care;
+                        self.page = Page::Game;
+                    }
+                    self.details.crashes = Some(found);
                 }
-                if has_new {
-                    self.status = t("Oyun çöktü, raporu incelendi.").into();
-                    self.tab = Tab::Care;
-                    self.page = Page::Game;
-                }
-                self.details.crashes = Some(found);
             }
             Msg::Started => self.playing = None,
             Msg::GameEnded(result) => {
@@ -555,23 +648,18 @@ impl App {
                     Err(e) => self.dialog = Some(notice(t("İşlem tamamlanamadı"), explain(&e))),
                 }
             }
-            Msg::Tray(tray::Event::Quit) => {
-                self.quitting = true;
-                self.reporter.ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-            }
-            Msg::Tray(tray::Event::Play(exe)) => {
-                if let Some(game) = self.rows.iter().map(|r| &r.game).find(|g| g.exe == exe).cloned() {
-                    self.play(game);
-                }
-            }
             Msg::VersionChecked(ok) => {
                 self.version_check_failed = !ok; // shown in the settings; installing shows the actual error
                 self.refresh();
             }
         }
+        self.settle(tx);
     }
 
-    fn act(&mut self, action: Action, frame: &eframe::Frame) {
+    fn act(&mut self, action: Action, tx: &mut Tx) {
+        if self.is_off(&action) {
+            return;
+        }
         match action {
             Action::Select(exe) => {
                 self.page = Page::Game;
@@ -582,33 +670,30 @@ impl App {
             Action::English(english) => {
                 ENGLISH.store(english, Ordering::Relaxed);
                 save("language.txt", if english { "en" } else { "tr" });
+                self.update_tray();
                 self.status = count_text(self.rows.len());
             }
             Action::Refresh => self.rescan(),
-            Action::AddGame => self.add_game(frame),
-            Action::ChangeExe => self.change_exe(frame),
+            Action::AddGame => self.add_game(tx),
+            Action::ChangeExe => self.change_exe(tx),
             Action::OpenFolder => {
                 if let Some(game) = self.selected_game() {
-                    let _ = std::process::Command::new("explorer.exe").arg(game.dir()).spawn(); // nothing to undo if it fails
+                    win::open_folder(game.dir());
                 }
             }
-            Action::ChooseKey(start) => {
-                CHOOSING_KEY.store(start, Ordering::Relaxed);
-                self.status = if start { t("Menüyü açacak tuşa bas. Vazgeçmek için Esc'ye bas.").into() } else { count_text(self.rows.len()) };
-            }
+            Action::ChooseKey(start) => self.choosing_key = start,
             Action::Dll(index) => self.dll = index,
-            Action::Search(text) => self.search = text,
             Action::Play => {
                 if let Some(game) = self.selected_game().cloned() {
                     self.play(game);
                 }
             }
+            Action::PlayGame(exe) => self.play_from_tray(&exe, tx),
             Action::Preset(preset) => self.apply_preset(preset),
             Action::CopyCode(code) => {
                 self.status = tf("Kopyalandı: {0}", &[&code]);
-                self.reporter.ctx.copy_text(code);
+                tx.copy(code);
             }
-            Action::Code(text) => self.code = text,
             Action::ApplyCode => self.apply_code(),
             Action::Tab(tab) => self.tab = tab,
             Action::Favorite => {
@@ -643,7 +728,7 @@ impl App {
             Action::RestoreSaves(backup) => self.restore_saves(backup),
             Action::Measure => self.measure(),
             Action::OpenAddress(address) => {
-                let _ = win::open(address, Path::new("")); // nothing to undo if it fails
+                let _ = tx.open_url(address); // nothing to undo if it fails
             }
             Action::CleanShaders => self.clean_shaders(),
             Action::StayInTray(stay) => {
@@ -666,43 +751,51 @@ impl App {
                 }
             }
         }
+        self.settle(tx);
     }
 
-    fn pick_exe(frame: &eframe::Frame, dir: Option<&Path>) -> Option<PathBuf> {
-        let mut dialog = rfd::FileDialog::new().set_title(t("Oyunun .exe dosyasını seç")).add_filter(t("Oyun"), &["exe"]).set_parent(frame);
-        if let Some(dir) = dir {
-            dialog = dialog.set_directory(dir);
-        }
-        dialog.pick_file()
-    }
-
-    fn add_game(&mut self, frame: &eframe::Frame) {
-        let Some(exe) = Self::pick_exe(frame, None) else { return };
-        let same = |g: &&Row| g.game.exe.to_string_lossy().to_lowercase() == exe.to_string_lossy().to_lowercase();
-        if let Some(row) = self.rows.iter().find(same) {
-            self.status = tf("{0} eklendi.", &[&row.game.name]);
-            (self.selected, self.page, self.tab) = (row.game.exe.clone(), Page::Game, Tab::Overview);
-            self.refresh();
-            return;
-        }
-        self.run("Oyun inceleniyor…", move |reporter| {
-            let game = scanner::inspect_exe(&exe).ok_or_else(|| exe.display().to_string())?;
-            fs::create_dir_all(data(""))?;
-            let mut list = fs::File::options().create(true).append(true).open(data("games.txt"))?;
-            write!(list, "{}\r\n", exe.display())?;
-            let status = tf("{0} eklendi.", &[&game.name]);
-            reporter.send(Msg::Added(Box::new(game)));
-            Ok(status)
+    fn pick_exe(tx: &mut Tx, dir: Option<&Path>, chosen: fn(&mut App, PathBuf)) {
+        let options = FileDialogOptions { title: t("Oyunun .exe dosyasını seç").into(), directory: dir.map(Path::to_path_buf), ..FileDialogOptions::default() };
+        tx.open_file(options.filter(t("Oyun"), &["exe"]), move |s: &mut App, answer, tx| {
+            match answer {
+                Ok(Some(exe)) => chosen(s, exe),
+                Ok(None) => {}
+                Err(e) => s.dialog = Some(notice(t("İşlem tamamlanamadı"), e.to_string())),
+            }
+            s.settle(tx);
         });
     }
 
-    fn change_exe(&mut self, frame: &eframe::Frame) {
-        let Some(exe) = self.selected_game().and_then(|g| Self::pick_exe(frame, Some(g.dir()))) else { return };
-        if let Some(row) = self.rows.iter_mut().find(|r| r.game.exe == self.selected) {
-            row.game.exe = exe.clone();
-            (self.shown, self.selected) = (exe.clone(), exe); // still the same game, so its banner stays
-            self.refresh();
-        }
+    fn add_game(&mut self, tx: &mut Tx) {
+        Self::pick_exe(tx, None, |s, exe| {
+            let same = |g: &&Row| g.game.exe.to_string_lossy().to_lowercase() == exe.to_string_lossy().to_lowercase();
+            if let Some(row) = s.rows.iter().find(same) {
+                s.status = tf("{0} eklendi.", &[&row.game.name]);
+                (s.selected, s.page, s.tab) = (row.game.exe.clone(), Page::Game, Tab::Overview);
+                s.refresh();
+                return;
+            }
+            s.run("Oyun inceleniyor…", move |reporter| {
+                let game = scanner::inspect_exe(&exe).ok_or_else(|| exe.display().to_string())?;
+                fs::create_dir_all(data(""))?;
+                let mut list = fs::File::options().create(true).append(true).open(data("games.txt"))?;
+                write!(list, "{}\r\n", exe.display())?;
+                let status = tf("{0} eklendi.", &[&game.name]);
+                reporter.send(Msg::Added(Box::new(game)));
+                Ok(status)
+            });
+        });
+    }
+
+    fn change_exe(&mut self, tx: &mut Tx) {
+        let Some(game) = self.selected_game() else { return };
+        Self::pick_exe(tx, Some(game.dir()), |s, exe| {
+            if let Some(row) = s.rows.iter_mut().find(|r| r.game.exe == s.selected) {
+                row.game.exe = exe.clone();
+                (s.shown, s.selected) = (exe.clone(), exe); // still the same game, so its banner stays
+                s.refresh();
+            }
+        });
     }
 
     fn install(&mut self) {
@@ -714,7 +807,7 @@ impl App {
                 return Err(t("Bu dosya 64 bit bir oyun değil. OptiScaler yalnızca 64 bit oyunlarda çalışır.").into());
             }
             if let Some(foreign) = installer::foreign_install(dir) {
-                return Err(tf("Bu klasörde elle kurulmuş bir OptiScaler var ({0}). Önce klasördeki Remove_OptiScaler.bat ile onu kaldır.", &[foreign]).into());
+                return Err(tf("Bu klasörde elle kurulmuş bir OptiScaler var ({0}). Önce klasördeki {1} ile onu kaldır.", &[foreign, if cfg!(windows) { "Remove_OptiScaler.bat" } else { "remove_optiscaler.sh" }]).into());
             }
             let is_new = installer::installed(dir).is_none(); // an existing install keeps its own settings
             let anti_cheat = tf("Hile koruması var: {0}", &[&game.anti_cheat_names()]);
@@ -722,7 +815,7 @@ impl App {
                 return Ok(t("Kurulum iptal edildi.").into());
             }
             let other_mod = "ReShade gibi başka bir moda ait olabilir. OptiScaler kuruluyken o dosya devre dışı kalır, kaldırınca geri gelir.";
-            if is_new && dir.join(dll).exists() && !reporter.ask(tf("Klasörde zaten {0} var", &[dll]), other_mod, "Devam et") {
+            if is_new && installer::find(dir, dll).exists() && !reporter.ask(tf("Klasörde zaten {0} var", &[dll]), other_mod, "Devam et") {
                 return Ok(t("Kurulum iptal edildi.").into());
             }
             let (package, version) = reporter.package()?;
@@ -732,7 +825,14 @@ impl App {
                 installer::set_menu_key(dir, key)?;
             }
             let key = installer::installed(dir).map_or(key, |i| i.menu_key());
-            Ok(tf("{0}: OptiScaler {1} kuruldu. Oyunda {2} tuşuna bas.", &[&game.name, &version, &win::key_name(key)]))
+            let loads_already = game.installed.as_ref().is_some_and(|i| i.dll == dll);
+            if !cfg!(windows) && !loads_already {
+                let line = installer::launch_option(dll, game.store != "Epic" && game.store != "GOG");
+                if reporter.ask(line.clone(), LAUNCH_HELP, "Kopyala") {
+                    reporter.send(Msg::Copy(line));
+                }
+            }
+            Ok(tf("{0}: OptiScaler {1} kuruldu. Oyunda {2} tuşuna bas.", &[&game.name, &version, &keys::name(key)]))
         });
     }
 
@@ -772,7 +872,10 @@ impl App {
     /// The menu next to the clock lists favourites and games with OptiScaler.
     fn update_tray(&self) {
         let wanted = self.rows.iter().map(|r| &r.game).filter(|g| group_of(&self.favorites, g) < 2 && !self.hidden.contains(&core::lower(&g.exe)));
-        *tray::GAMES.lock().unwrap() = wanted.take(20).map(|g| (g.name.clone(), g.exe.clone())).collect();
+        let games: Vec<_> = wanted.take(20).map(|g| (g.name.clone(), g.exe.clone())).collect();
+        if let Some(tray) = &self.tray {
+            tray.set_menu(tray::menu(&games));
+        }
     }
 
     /// Runs beside other jobs, because it lasts until the game ends.
@@ -805,7 +908,8 @@ impl App {
 
     fn apply_code(&mut self) {
         let Some(dir) = self.selected_game().map(|g| g.dir().to_path_buf()) else { return };
-        let code = std::mem::take(&mut self.code);
+        let code = self.code.text.to_string();
+        self.code = TextEdit::new("");
         self.run("Kaydediliyor…", move |_| {
             let choices = settings::from_code(&code).ok_or(t("Bu kod geçerli değil. Tamamını kopyaladığından emin ol."))?;
             for (setting, choice) in SETTINGS.iter().zip(choices) {
@@ -892,7 +996,7 @@ impl App {
     fn clean_shaders(&mut self) {
         let checks = self.checks.clone();
         self.run("Onay bekleniyor…", move |reporter| {
-            let what = "Windows ve ekran kartı sürücüsü bu dosyaları yeniden oluşturur. Oyunların ilk açılışı bir kez yavaşlar.";
+            let what = "Sistem ve ekran kartı sürücüsü bu dosyaları yeniden oluşturur. Oyunların ilk açılışı bir kez yavaşlar.";
             if !reporter.ask(t("Shader önbelleği temizlensin mi?").into(), what, "Temizle") {
                 return Ok(t("Temizlik iptal edildi.").into());
             }
@@ -943,18 +1047,12 @@ impl App {
 
     /// The key belongs to the keyboard, not to one game, so it applies to every installed game and to later installs.
     fn key_pressed(&mut self, key: u8) {
-        const ESCAPE: u8 = 0x1B;
-        if key == ESCAPE {
-            CHOOSING_KEY.store(false, Ordering::Relaxed);
-            self.status = count_text(self.rows.len());
-            return;
-        }
         if matches!(key, 0x21..=0x23) {
             // Page Up, Page Down and End; keep waiting for another key
-            self.status = tf("{0} tuşunu OptiScaler başka bir iş için kullanıyor. Başka bir tuşa bas.", &[&win::key_name(key)]);
+            self.status = tf("{0} tuşunu OptiScaler başka bir iş için kullanıyor. Başka bir tuşa bas.", &[&keys::name(key)]);
             return;
         }
-        CHOOSING_KEY.store(false, Ordering::Relaxed);
+        self.choosing_key = false;
         self.menu_key = key;
         save("menukey.txt", &format!("0x{key:02X}"));
         let dirs: Vec<PathBuf> = self.rows.iter().filter(|r| r.game.installed.is_some()).map(|r| r.game.dir().into()).collect();
@@ -962,7 +1060,7 @@ impl App {
             for dir in dirs {
                 installer::set_menu_key(&dir, key)?;
             }
-            Ok(tf("Menü tuşu: {0}. Oyun açıksa yeniden başlat.", &[&win::key_name(key)]))
+            Ok(tf("Menü tuşu: {0}. Oyun açıksa yeniden başlat.", &[&keys::name(key)]))
         });
     }
 }
@@ -985,88 +1083,28 @@ fn count_text(count: usize) -> String {
     }
 }
 
-impl eframe::App for App {
-    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        while let Ok(msg) = self.rx.try_recv() {
-            self.receive(msg);
+/// The colour that gives a picture its mood: the average of its most vivid hue, bright enough to glow on black.
+fn mood(image: &RgbaImage) -> Option<[u8; 3]> {
+    let mut hues = [[0u64; 4]; 12]; // red, green and blue times the weight, and the weight
+    for [r, g, b, a] in image.pixels().step_by(5).map(|p| p.0) {
+        let (high, low) = (r.max(g).max(b), r.min(g).min(b));
+        let spread = i32::from(high - low);
+        if a < 128 || spread < 40 {
+            continue;
         }
-        let key = PRESSED_KEY.swap(0, Ordering::Relaxed);
-        if key != 0 && CHOOSING_KEY.load(Ordering::Relaxed) {
-            self.key_pressed(key);
-        }
-        if !ctx.input(|i| i.viewport().close_requested()) {
-            return;
-        }
-        if self.busy && self.dialog.is_none() {
-            self.quitting = false;
-            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.status = t("İşlem sürüyor, bitince kapatabilirsin.").into();
-        } else if !self.quitting && (self.stay_in_tray || self.playing.is_some()) {
-            // While a profile is applied the app has to stay to put everything back.
-            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            tray::hide_window();
+        let (r2, g2, b2) = (i32::from(r), i32::from(g), i32::from(b));
+        let sector = if high == r { (g2 - b2) * 2 / spread } else if high == g { 4 + (b2 - r2) * 2 / spread } else { 8 + (r2 - g2) * 2 / spread };
+        let weight = (spread * spread) as u64;
+        let hue = &mut hues[sector.rem_euclid(12) as usize];
+        for (sum, value) in hue.iter_mut().zip([u64::from(r), u64::from(g), u64::from(b), 1]) {
+            *sum += value * weight;
         }
     }
-
-    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        tray::remove_icon();
-        if self.playing.is_some() {
-            play::undo_leftover(&data("undo.txt"));
-        }
-    }
-
-    fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
-        let mut action = None;
-        let in_list = egui::Popup::is_any_open(ui.ctx()); // then Escape closes only the list
-        ui.scope(|ui| {
-            if self.busy || self.dialog.is_some() {
-                ui.disable();
-            }
-            let side = egui::Panel::left("side").resizable(false).show_separator_line(false).exact_size(92.0);
-            side.frame(Frame::new().fill(SIDE)).show(ui, |ui| self.nav(ui, &mut action));
-            egui::CentralPanel::no_frame().frame(Frame::new().fill(BACKGROUND)).show(ui, |ui| {
-                if self.page == Page::Library {
-                    return self.library_page(ui, &mut action);
-                }
-                let tab = self.tab as u8; // each page and tab keeps its own position
-                let place = (&self.selected, format!("{:?}", self.page), tab);
-                egui::ScrollArea::vertical().id_salt(place).auto_shrink(false).show(ui, |ui| match self.page {
-                    Page::System => self.system_page(ui, &mut action),
-                    Page::Settings => self.settings_page(ui, &mut action),
-                    _ => {
-                        if let Some(game) = self.selected_game() {
-                            self.game_page(ui, game, &mut action);
-                        }
-                    }
-                });
-            });
-        });
-        self.load_covers();
-        let ctx = ui.ctx().clone();
-        let wants_back = ctx.input(|i| i.key_pressed(egui::Key::Escape) || i.pointer.button_clicked(egui::PointerButton::Extra1));
-        if wants_back && self.page == Page::Game && self.dialog.is_none() && !self.busy && !in_list {
-            action = Some(Action::Page(Page::Library));
-        }
-        const TOAST: Duration = Duration::from_secs(5);
-        if self.busy || self.toast.0 != self.status {
-            self.toast = (self.status.clone(), Instant::now());
-        }
-        let age = self.toast.1.elapsed();
-        if age < TOAST && !self.status.is_empty() {
-            toast(&ctx, &self.status, self.busy, self.progress);
-            ctx.request_repaint_after(TOAST - age);
-        }
-        if let Some(dialog) = &mut self.dialog {
-            show_dialog(ui.ctx(), dialog, &mut action);
-        }
-        if let Some(action) = action {
-            self.act(action, frame);
-            ui.ctx().request_repaint(); // show the result right away
-        }
-    }
-
-    fn clear_color(&self, _: &egui::Visuals) -> [f32; 4] {
-        BACKGROUND.to_normalized_gamma_f32()
-    }
+    let [r, g, b, weight] = hues.into_iter().max_by_key(|h| h[3])?;
+    let high = r.max(g).max(b);
+    (weight > 0).then(|| [r, g, b].map(|c| (c * 235 / high) as u8))
 }
 
+fn pixels(image: RgbaImage) -> Pixels {
+    Pixels::from_rgba(image.width(), image.height(), image.into_raw())
+}
