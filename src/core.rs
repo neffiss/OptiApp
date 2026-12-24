@@ -22,11 +22,20 @@ pub fn lower(path: &Path) -> String {
 #[derive(Clone, PartialEq, Debug)]
 pub struct Installed {
     pub version: String,
+    /// The user chose this version, so newer ones are not offered.
+    pub pinned: bool,
+    /// Files that a game update or another mod changed or deleted.
+    pub damaged: Vec<String>,
     pub dll: String,
     pub settings: ini::Values,
 }
 
 impl Installed {
+    /// The version as `installer::install` takes it.
+    pub fn tag(&self) -> String {
+        self.version.clone() + if self.pinned { installer::PINNED } else { "" }
+    }
+
     /// The key that opens OptiScaler's menu in this game.
     pub fn menu_key(&self) -> u8 {
         installer::parse_key(self.settings.get(&ini::name("Menu", "ShortcutKey")).map_or("", |v| v))
@@ -55,6 +64,8 @@ pub struct Game {
     /// On Linux: the folder with the small Windows drive the game runs in.
     pub prefix: Option<PathBuf>,
     pub installed: Option<Installed>,
+    /// What OptiScaler's wiki says about the game.
+    pub listed: Option<compat_list::Entry>,
 }
 
 impl Game {
@@ -69,7 +80,7 @@ impl Game {
 
     pub fn outdated(&self) -> bool {
         match (&self.installed, package::latest()) {
-            (Some(installed), Some(latest)) => installed.version != latest,
+            (Some(installed), Some(latest)) => !installed.pinned && installed.version != latest,
             _ => false,
         }
     }
@@ -81,6 +92,7 @@ impl Game {
     pub fn badge(&self) -> String {
         match &self.installed {
             Some(i) if self.outdated() => format!("OptiScaler {} → {}", i.version, package::latest().unwrap_or_default()),
+            Some(i) if !i.damaged.is_empty() => tf("OptiScaler {0} · onarılmalı", &[&i.version]),
             Some(i) => format!("OptiScaler {}", i.version),
             None => self.technologies(),
         }
@@ -340,6 +352,20 @@ pub mod scanner {
     }
 }
 
+/// Reads a public list, from a copy on the disk that is at most a day old. None when it was never downloaded and cannot be now.
+fn load_list<T>(url: &str, cache_file: &Path, parse: fn(&str) -> Option<T>) -> Option<T> {
+    let age = fs::metadata(cache_file).and_then(|m| m.modified()).ok().and_then(|m| m.elapsed().ok());
+    if age.is_none_or(|age| age > Duration::from_secs(24 * 3600)) {
+        // offline or changed format: fall back to the older copy
+        if let Some((text, list)) = fetch(url).ok().and_then(|text| parse(&text).map(|list| (text, list))) {
+            let _ = cache_file.parent().map(fs::create_dir_all);
+            let _ = fs::write(cache_file, text); // only a cache; downloaded again next time
+            return Some(list);
+        }
+    }
+    parse(&fs::read_to_string(cache_file).ok()?)
+}
+
 /// The community list behind areweanticheatyet.com (MIT). The whole file is fetched, so nothing about the user's games is sent.
 pub mod anti_cheat_list {
     use super::*;
@@ -351,18 +377,8 @@ pub mod anti_cheat_list {
         format!("name:{}", name.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect::<String>())
     }
 
-    /// Returns None when the list was never downloaded and cannot be now.
     pub fn load(cache_file: &Path) -> Option<List> {
-        let age = fs::metadata(cache_file).and_then(|m| m.modified()).ok().and_then(|m| m.elapsed().ok());
-        if age.is_none_or(|age| age > Duration::from_secs(24 * 3600)) {
-            // offline or changed format: fall back to the older copy
-            if let Some((json, list)) = fetch(URL).ok().and_then(|json| parse(&json).map(|list| (json, list))) {
-                let _ = cache_file.parent().map(fs::create_dir_all);
-                let _ = fs::write(cache_file, json); // only a cache; downloaded again next time
-                return Some(list);
-            }
-        }
-        parse(&fs::read_to_string(cache_file).ok()?)
+        load_list(URL, cache_file, parse)
     }
 
     pub fn parse(json: &str) -> Option<List> {
@@ -383,6 +399,108 @@ pub mod anti_cheat_list {
     }
 }
 
+/// The games that players tried, from OptiScaler's wiki. Anyone can edit it, so its text is only shown and never changes a setting.
+pub mod compat_list {
+    use super::anti_cheat_list::name_key;
+    use super::*;
+
+    const URL: &str = "https://raw.githubusercontent.com/wiki/optiscaler/OptiScaler/Compatibility-List.md";
+    const WIKI: &str = "https://github.com/optiscaler/OptiScaler/wiki/";
+    pub type List = HashMap<String, Entry>;
+
+    #[derive(Clone, Copy, PartialEq, Debug)]
+    pub enum Support {
+        Yes,
+        WithMod,
+        OneSystem, // only on Windows or only on Linux; the note tells which
+        No,
+    }
+
+    #[derive(Clone, PartialEq, Debug)]
+    pub struct Entry {
+        pub name: String,
+        pub support: Support,
+        /// The game's own options that worked, such as "DLSS, FSR3.1".
+        pub inputs: String,
+        pub note: String,
+        pub address: String,
+    }
+
+    pub fn load(cache_file: &Path) -> Option<List> {
+        load_list(URL, cache_file, parse)
+    }
+
+    pub fn find(list: &List, game: &str) -> Option<Entry> {
+        list.get(&name_key(game)).cloned()
+    }
+
+    /// The first `[label](target)` in the text, with what stands before and after it.
+    fn link(text: &str) -> Option<[&str; 4]> {
+        let middle = text.find("](")?;
+        let start = text[..middle].rfind('[')?;
+        let mut depth = 0; // page names contain brackets too
+        let closes = |c: char| {
+            depth += i32::from(c == '(') - i32::from(c == ')');
+            depth == 0
+        };
+        let end = middle + 1 + text[middle + 1..].find(closes)?;
+        Some([&text[..start], &text[start + 1..middle], &text[middle + 2..end], &text[end + 1..]])
+    }
+
+    /// The text without links and formatting.
+    fn plain(text: &str) -> String {
+        let (mut out, mut rest) = (String::new(), text);
+        while let Some([before, label, _, after]) = link(rest) {
+            out = out + before + label;
+            rest = after;
+        }
+        out += rest;
+        // Each folder of a path is formatted on its own there: `Saved\` `Config\`
+        for (from, to) in [("\\` `", "\\"), ("<br>", " "), ("`", ""), ("*", ""), ("_(", "("), (")_", ")")] {
+            out = out.replace(from, to);
+        }
+        out.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+
+    /// The game's own page, or the whole list. Never leads outside the wiki.
+    fn address(name: &str) -> String {
+        let page = link(name).map(|[_, _, target, _]| target.strip_prefix(WIKI).unwrap_or(target));
+        WIKI.to_string() + page.filter(|p| !p.contains(['/', '\\'])).unwrap_or("Compatibility-List")
+    }
+
+    /// Reads the tables of the page; None when there are none.
+    pub fn parse(text: &str) -> Option<List> {
+        let (mut list, mut without_year) = (List::new(), Vec::new());
+        let (mut note_column, mut is_main) = (0, false);
+        for line in text.lines().filter(|l| l.starts_with('|')) {
+            let cells: Vec<&str> = line.split('|').map(str::trim).collect();
+            let cell = |i: usize| cells.get(i).copied().unwrap_or_default();
+            if cell(1) == "Game" {
+                note_column = cells.iter().position(|c| *c == "Notes").unwrap_or(0); // the first cell is always empty
+                is_main = line.contains("OptiPatcher"); // the other tables list games that need a mod
+                continue;
+            }
+            let support = match cell(2) {
+                "✅" if is_main => Support::Yes,
+                "✅" => Support::WithMod,
+                "➖" => Support::OneSystem,
+                "❌" => Support::No,
+                _ => continue, // a ruler or an example for editors
+            };
+            let entry = Entry { name: plain(cell(1)), support, inputs: plain(cell(3)), note: plain(cell(note_column)), address: address(cell(1)) };
+            // Stores call "Dead Space (2023)" just "Dead Space".
+            if let Some((name, year)) = entry.name.rsplit_once(" (") && year.trim_end_matches(')').parse::<u16>().is_ok() {
+                without_year.push((name_key(name), entry.clone()));
+            }
+            list.entry(name_key(&entry.name)).or_insert(entry);
+        }
+        for (key, entry) in without_year {
+            list.entry(key).or_insert(entry);
+        }
+        (!list.is_empty()).then_some(list)
+    }
+}
+
 pub mod installer {
     use super::*;
     use super::ini::INI;
@@ -390,6 +508,9 @@ pub mod installer {
     pub const MANIFEST: &str = "OptiApp.manifest";
     const BACKUP: &str = ".optiapp-bak";
     const TEMP: &str = ".optiapp-tmp";
+    const ASIDE: &str = ".optiapp-off";
+    /// Follows the version in the manifest when the user chose it.
+    pub const PINNED: &str = "\tpinned";
     pub const DLL_NAMES: [&str; 7] = ["dxgi.dll", "winmm.dll", "version.dll", "dbghelp.dll", "d3d12.dll", "wininet.dll", "winhttp.dll"];
     const LOGS: [&str; 3] = ["OptiScaler.log", "fakenvapi.log", "dlssg_to_fsr3.log"];
 
@@ -398,6 +519,7 @@ pub mod installer {
         kind: char,
         hash: String,
         path: String, // relative to the game's folder
+        size: Option<u64>, // not in manifests from before 1.4
     }
 
     fn read_manifest(dir: &Path) -> io::Result<(String, Vec<Record>)> {
@@ -406,15 +528,49 @@ pub mod installer {
         let version = lines.next().unwrap_or_default().to_string();
         let record = |line: &str| {
             let mut parts = line.split('\t');
-            Some(Record { kind: parts.next()?.chars().next()?, hash: parts.next()?.into(), path: parts.next()?.into() })
+            Some(Record { kind: parts.next()?.chars().next()?, hash: parts.next()?.into(), path: parts.next()?.into(), size: parts.next().and_then(|s| s.parse().ok()) })
         };
         Ok((version, lines.filter_map(record).collect()))
+    }
+
+    /// The records with their full paths. Refuses a manifest that leads outside the folder.
+    fn read_paths(dir: &Path) -> Result<Vec<(Record, PathBuf)>> {
+        let root = std::path::absolute(dir)?;
+        let full = |r: Record| match inside(&root, &r.path) {
+            Some(path) => Ok((r, path)),
+            None => Err(tf("Geçersiz kayıt: {0}", &[&r.path]).into()),
+        };
+        read_manifest(dir)?.1.into_iter().map(full).collect()
+    }
+
+    fn is_dll(r: &Record) -> bool {
+        r.kind != 'D' && r.path.to_lowercase().ends_with(".dll")
+    }
+
+    /// Compares sizes: hashing hundreds of megabytes for every game would make the app slow.
+    fn is_damaged(r: &Record, path: &Path) -> bool {
+        let aside = with_suffix(path, ASIDE);
+        let file = if aside.exists() { &aside } else { path };
+        if !is_dll(r) {
+            return r.path.eq_ignore_ascii_case(INI) && !file.exists();
+        }
+        match (fs::metadata(file), r.size) {
+            (Err(e), _) => e.kind() == io::ErrorKind::NotFound,
+            (Ok(now), Some(size)) => now.len() != size,
+            (Ok(_), None) => DLL_NAMES.iter().any(|n| n.eq_ignore_ascii_case(&r.path)) && version::original_file_name(file).is_some_and(|o| !o.eq_ignore_ascii_case("OptiScaler.dll")),
+        }
+    }
+
+    pub fn version(dir: &Path) -> Option<String> {
+        read_manifest(dir).ok().map(|m| m.0.trim_end_matches(PINNED).into())
     }
 
     pub fn installed(dir: &Path) -> Option<Installed> {
         let (version, records) = read_manifest(dir).ok()?;
         let dll = records.iter().find_map(|r| DLL_NAMES.into_iter().find(|n| n.eq_ignore_ascii_case(&r.path))).unwrap_or(DLL_NAMES[0]).to_string();
-        Some(Installed { version, dll, settings: ini::read(dir) })
+        let damaged = read_paths(dir).unwrap_or_default().into_iter().filter(|(r, path)| is_damaged(r, path)).map(|(r, _)| r.path).collect();
+        let (version, pinned) = version.strip_suffix(PINNED).map_or((version.as_str(), false), |v| (v, true));
+        Some(Installed { version: version.into(), pinned, damaged, dll, settings: ini::read(dir) })
     }
 
     pub fn created_files(dir: &Path) -> HashSet<String> {
@@ -447,6 +603,42 @@ pub mod installer {
                 Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e.into()),
                 _ => {}
             }
+        }
+        Ok(())
+    }
+
+    /// Leaves the game with its own files until `put_back`, to see whether it runs better without OptiScaler.
+    pub fn set_aside(dir: &Path) -> Result<()> {
+        ensure_not_in_use(dir)?;
+        put_back(dir)?;
+        let move_all = || -> Result<()> {
+            for (_, path) in read_paths(dir)?.iter().filter(|(r, path)| is_dll(r) && !is_damaged(r, path)) {
+                move_new(path, &with_suffix(path, ASIDE))?;
+                let backup = with_suffix(path, BACKUP);
+                if backup.exists() {
+                    move_new(&backup, path)?;
+                }
+            }
+            Ok(())
+        };
+        move_all().or_else(|e| put_back(dir).and(Err(e)))
+    }
+
+    /// Undoes `set_aside`, also one that was interrupted.
+    pub fn put_back(dir: &Path) -> Result<()> {
+        if !dir.join(MANIFEST).exists() {
+            return Ok(());
+        }
+        for (_, path) in read_paths(dir)? {
+            let (aside, backup) = (with_suffix(&path, ASIDE), with_suffix(&path, BACKUP));
+            if !aside.exists() {
+                continue;
+            }
+            if path.exists() {
+                remove(&backup)?; // both only when the game brought a newer file meanwhile
+                move_new(&path, &backup)?;
+            }
+            move_new(&aside, &path)?;
         }
         Ok(())
     }
@@ -490,7 +682,7 @@ pub mod installer {
                 return None;
             }
             let original = version::original_file_name(&file).unwrap_or_default();
-            let known = [("reshade", "ReShade"), ("specialk", "Special K"), ("dxvk", "DXVK"), ("enb", "ENB")];
+            let known = [("reshade", "ReShade"), ("specialk", "Special K"), ("dxvk", "DXVK"), ("enb", "ENB"), ("optiapp", "OptiApp")];
             let mod_name = known.iter().find(|(key, _)| original.to_lowercase().contains(key)).map(|(_, name)| name.to_string());
             Some((n, mod_name.unwrap_or_default()))
         };
@@ -560,6 +752,7 @@ pub mod installer {
         Ok(())
     }
 
+    /// `version` may end with `PINNED`.
     pub fn install(package: &Path, version: &str, dir: &Path, dll_name: &str) -> Result<()> {
         let keep_ini = dir.join(MANIFEST).exists();
         if keep_ini {
@@ -591,7 +784,7 @@ pub mod installer {
         for (source, name) in &copies {
             let replaces = if is_kept_ini(name) { backup(name).exists() } else { dir.join(name).exists() };
             let kind = if replaces { 'B' } else { 'C' };
-            plan += &format!("{kind}\t{}\t{name}\r\n", hash(source)?);
+            plan += &format!("{kind}\t{}\t{name}\t{}\r\n", hash(source)?, fs::metadata(source)?.len());
         }
         fs::write(dir.join(MANIFEST), plan)?;
 
@@ -618,12 +811,8 @@ pub mod installer {
     }
 
     pub fn uninstall(dir: &Path, keep_ini: bool) -> Result<()> {
-        let root = std::path::absolute(dir)?;
-        let mut records = Vec::new();
-        for r in read_manifest(dir)?.1 {
-            let path = inside(&root, &r.path).ok_or_else(|| tf("Geçersiz kayıt: {0}", &[&r.path]))?;
-            records.push((r, path));
-        }
+        let records = read_paths(dir)?;
+        put_back(dir)?;
         for (r, path) in records.iter().filter(|(r, _)| r.kind != 'D') {
             remove(&with_suffix(path, TEMP))?;
             if keep_ini && r.path.eq_ignore_ascii_case(INI) {
@@ -675,6 +864,14 @@ pub mod ini {
     pub const INI: &str = "OptiScaler.ini";
     pub type Values = HashMap<String, String>;
 
+    pub struct Entry {
+        pub section: String,
+        pub key: String,
+        pub value: String,
+        /// What OptiScaler's own comment above the line says.
+        pub help: String,
+    }
+
     /// How a setting is called in `Values`; several sections have settings with the same name.
     pub fn name(section: &str, key: &str) -> String {
         format!("{section}/{key}").to_lowercase()
@@ -703,6 +900,24 @@ pub mod ini {
         values
     }
 
+    /// Every setting in the file, in its order.
+    pub fn entries(dir: &Path) -> Vec<Entry> {
+        let (mut entries, mut section, mut help) = (Vec::new(), String::new(), Vec::new());
+        for line in fs::read(dir.join(INI)).unwrap_or_default().split(|b| *b == b'\n') {
+            let text = String::from_utf8_lossy(line.trim_ascii());
+            if let Some(next) = section_of(line) {
+                (section, help) = (next, Vec::new());
+            } else if let Some((key, value)) = setting_of(line) {
+                entries.push(Entry { section: section.clone(), key, value, help: help.join("\n") }); // lines below each other share a comment
+            } else if text.is_empty() {
+                help.clear();
+            } else if let Some(comment) = text.strip_prefix(';').map(str::trim).filter(|c| !c.trim_matches('-').is_empty()) {
+                help.push(comment.to_string());
+            }
+        }
+        entries
+    }
+
     /// Changes only the lines of the given settings (section, name, value), and adds the ones that are missing.
     pub fn set(dir: &Path, settings: &[(&str, &str, &str)]) -> Result<()> {
         let path = dir.join(INI);
@@ -727,9 +942,13 @@ pub mod ini {
                 None => lines.insert(start, format!("{key}={value}\r\n").into_bytes()),
             }
         }
-        // Through a second file, so a crash or a full disk cannot leave half of the settings.
-        let temp = dir.join("OptiScaler.ini.optiapp-tmp");
-        let written = fs::write(&temp, lines.concat()).and_then(|()| fs::rename(&temp, path));
+        save(&path, &lines.concat())
+    }
+
+    /// Through a second file, so a crash or a full disk cannot leave half of the settings.
+    pub fn save(path: &Path, settings: &[u8]) -> Result<()> {
+        let temp = installer::with_suffix(path, ".optiapp-tmp");
+        let written = fs::write(&temp, settings).and_then(|()| fs::rename(&temp, path));
         if written.is_err() {
             let _ = fs::remove_file(temp);
         }
@@ -794,6 +1013,8 @@ pub mod package {
     use super::*;
 
     const REPO: &str = "optiscaler/OptiScaler";
+    const NIGHTLY_REPO: &str = "optiscaler/OptiScaler-nightly";
+    pub const NIGHTLY: &str = "nightly-";
     static LATEST: Mutex<Option<String>> = Mutex::new(None);
 
     /// Newest stable version seen on GitHub in this run, or None.
@@ -805,12 +1026,26 @@ pub mod package {
         *LATEST.lock().unwrap() = version.map(String::from);
     }
 
+    fn repo_of(version: &str) -> &'static str {
+        if version.starts_with(NIGHTLY) { NIGHTLY_REPO } else { REPO }
+    }
+
+    /// Safe as a folder name and as part of an address.
+    fn is_version(tag: &str) -> bool {
+        let rest = tag.strip_prefix(NIGHTLY).or(tag.strip_prefix('v')).unwrap_or_default();
+        !rest.is_empty() && rest.chars().all(|c| c.is_ascii_alphanumeric() || "_.-".contains(c))
+    }
+
+    /// Version 10 renamed some setting values; the nightly builds already have them.
+    pub fn is_v10(version: &str) -> bool {
+        let main = version.strip_prefix('v').and_then(|v| v.split('.').next()?.parse::<u32>().ok());
+        version.starts_with(NIGHTLY) || main.is_some_and(|m| m >= 10)
+    }
+
     pub fn parse_release(json: &str) -> Result<(String, Value)> {
         let release: Value = serde_json::from_str(json)?;
         let tag = release["tag_name"].as_str().unwrap_or_default().to_string();
-        // the tag becomes a folder name
-        let rest = tag.strip_prefix('v').unwrap_or_default();
-        if rest.is_empty() || !rest.chars().all(|c| c.is_ascii_alphanumeric() || "_.-".contains(c)) {
+        if !is_version(&tag) {
             return Err(tf("Beklenmeyen sürüm adı: {0}", &[&tag]).into());
         }
         Ok((tag, release))
@@ -826,13 +1061,31 @@ pub mod package {
         Ok(release)
     }
 
+    /// The versions in a list of releases that can be installed, the newest first.
+    pub fn parse_versions(json: &str) -> Result<Vec<String>> {
+        let releases: Vec<Value> = serde_json::from_str(json)?;
+        let usable = |r: &Value| {
+            let tag = r["tag_name"].as_str().filter(|t| is_version(t))?;
+            let is_final = !r["draft"].as_bool()? && r["prerelease"].as_bool()? == tag.starts_with(NIGHTLY);
+            let is_known = !tag.starts_with("v0.7"); // without most of the settings this app changes
+            (is_final && is_known && asset(r, repo_of(tag)).is_some()).then(|| tag.to_string())
+        };
+        Ok(releases.iter().filter_map(usable).collect())
+    }
+
+    /// The stable versions and the last nightly builds. Empty when GitHub cannot be reached.
+    pub fn list() -> Vec<String> {
+        let read = |repo, count| fetch(&format!("https://api.github.com/repos/{repo}/releases?per_page={count}")).and_then(|json| parse_versions(&json)).unwrap_or_default();
+        [read(REPO, 30), read(NIGHTLY_REPO, 7)].concat()
+    }
+
     /// The address and SHA-256 hash of the package. Refuses anything that is not a hashed file of the official project.
-    pub fn asset(release: &Value) -> Option<(&str, &str)> {
+    pub fn asset<'a>(release: &'a Value, repo: &str) -> Option<(&'a str, &'a str)> {
         let assets = release["assets"].as_array()?;
         let asset = assets.iter().find(|a| a["name"].as_str().is_some_and(|n| n.to_lowercase().ends_with(".7z")))?;
         let url = asset["browser_download_url"].as_str()?;
         let hash = asset["digest"].as_str()?.strip_prefix("sha256:")?;
-        url.starts_with(&format!("https://github.com/{REPO}/")).then_some((url, hash))
+        url.starts_with(&format!("https://github.com/{repo}/")).then_some((url, hash))
     }
 
     /// Returns the folder of the extracted package; its name is the version.
@@ -842,11 +1095,30 @@ pub mod package {
             Err(e) if e.is::<ureq::Error>() => return cached(cache).ok_or(e), // offline: use what we already have
             result => result?,
         };
+        fetch_into(cache, &version, &release, progress)
+    }
+
+    /// Like `get_latest`, for a version the user chose. Kept apart, so it is never taken for the latest one.
+    pub fn get(cache: &Path, version: &str, progress: &dyn Fn(f32)) -> Result<PathBuf> {
+        if !is_version(version) {
+            return Err(tf("Beklenmeyen sürüm adı: {0}", &[version]).into());
+        }
+        let chosen = cache.join("chosen");
+        if let Some(ready) = [cache, &chosen].iter().map(|c| c.join(version)).find(|d| d.is_dir()) {
+            return Ok(ready);
+        }
+        fs::create_dir_all(&chosen)?;
+        let (_, release) = parse_release(&fetch(&format!("https://api.github.com/repos/{}/releases/tags/{version}", repo_of(version)))?)?;
+        fetch_into(&chosen, version, &release, progress)
+    }
+
+    /// Downloads and checks a package unless it is there, and deletes the older ones beside it.
+    fn fetch_into(cache: &Path, version: &str, release: &Value, progress: &dyn Fn(f32)) -> Result<PathBuf> {
         let target = cache.join(version);
         if target.is_dir() {
             return Ok(target);
         }
-        let (url, hash) = asset(&release).ok_or(t("İndirme adresi ya da SHA-256 özeti doğrulanamadı."))?;
+        let (url, hash) = asset(release, repo_of(version)).ok_or(t("İndirme adresi ya da SHA-256 özeti doğrulanamadı."))?;
 
         let archive = cache.join("download.7z");
         download(url, &archive, progress)?;
@@ -863,7 +1135,7 @@ pub mod package {
 
     fn versions(cache: &Path) -> impl Iterator<Item = PathBuf> {
         let dirs = fs::read_dir(cache).into_iter().flatten().flatten().map(|d| d.path()).filter(|p| p.is_dir());
-        dirs.filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with('v')))
+        dirs.filter(|p| p.file_name().is_some_and(|n| is_version(&n.to_string_lossy())))
     }
 
     /// The newest downloaded package. Once a newer version is known, an older package is not offered as the latest.

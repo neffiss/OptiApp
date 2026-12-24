@@ -2,6 +2,9 @@
 #![cfg_attr(not(windows), allow(dead_code))] // features that only Windows has stay unused there
 //! The window. Slow work runs on another thread, which reports back with `Msg`.
 mod care;
+#[cfg(all(test, windows))]
+#[path = "../layer/vram.rs"]
+mod layer;
 mod core;
 mod crash;
 mod keys;
@@ -18,12 +21,13 @@ mod tests;
 mod system;
 mod tray;
 mod version;
+mod vram;
 mod widgets;
 #[cfg_attr(not(windows), path = "linux.rs")]
 mod win;
 
 use crate::crash::Crash;
-use crate::core::{Error, Game, Result, anti_cheat_list, installer, package, scanner};
+use crate::core::{Error, Game, Result, anti_cheat_list, compat_list, installer, package, scanner};
 use crate::libraries::Library;
 use crate::play::{Measurement, Profile};
 use image::RgbaImage;
@@ -77,6 +81,7 @@ enum Msg {
     Copy(String),
     Done(Result<String>),
     VersionChecked(bool),
+    Versions(Vec<String>),
     NewApp(String),
     Checked(Vec<system::Check>, u64),
     /// For the game with this program; `true`: it was just playing.
@@ -158,7 +163,8 @@ enum Action {
     AddGame,
     Refresh,
     UpdateAll,
-    Install,
+    /// None: the newest stable version. Ends with `installer::PINNED` when the user chose it.
+    Install(Option<String>),
     Remove,
     OpenFolder,
     ChangeExe,
@@ -167,6 +173,12 @@ enum Action {
     Answer(bool),
     Play,
     PlayGame(PathBuf),
+    PlayWithout,
+    MoreEntries,
+    /// Opens the field for a setting's value.
+    EditEntry(String, String),
+    /// Section, name and value.
+    SetEntry(String, String, String),
     Choose(&'static Setting, usize),
     ResetSettings,
     CopySettings,
@@ -182,11 +194,13 @@ enum Action {
     UpdateLibraries,
     RestoreLibraries,
     Gpu(usize),
+    /// One of `vram::LIMITS`.
+    Vram(usize),
     Profile(Profile),
     BackUpSaves,
     RestoreSaves(String),
     Measure,
-    OpenAddress(&'static str),
+    OpenAddress(String),
     CleanShaders,
     StayInTray(bool),
 }
@@ -195,7 +209,7 @@ impl Action {
     /// Starts a job or changes what a running one works on.
     fn needs_idle(&self) -> bool {
         use Action::*;
-        !matches!(self, Select(_) | English(_) | OpenFolder | Dll(_) | Answer(_) | CopyCode(_) | Tab(_) | Favorite | Hide | Filter(_) | Page(_) | Advanced | OpenAddress(_) | StayInTray(_) | ChooseKey(false))
+        !matches!(self, Select(_) | English(_) | OpenFolder | Dll(_) | Answer(_) | CopyCode(_) | Tab(_) | Favorite | Hide | Filter(_) | Page(_) | Advanced | MoreEntries | EditEntry(..) | OpenAddress(_) | StayInTray(_) | ChooseKey(false))
     }
 }
 
@@ -224,6 +238,11 @@ struct App {
     details: Details,
     watch: Sender<Game>,
     code: TextEdit,
+    versions: Vec<String>, // that can be chosen; empty until the OptiScaler tab was opened
+    entry_search: TextEdit,
+    entry_value: TextEdit,
+    editing: Option<String>, // the setting whose field is open
+    entries_shown: usize,
     favorites: HashSet<String>,
     hidden: HashSet<String>,
     page: Page,
@@ -245,6 +264,11 @@ struct App {
 /// Programs, one per line; compared without upper and lower case.
 fn read_set(file: &str) -> HashSet<String> {
     fs::read_to_string(data(file)).unwrap_or_default().lines().map(str::to_lowercase).collect()
+}
+
+/// GitHub answers only so many questions an hour, so one of the two lists may be missing.
+fn has_all_kinds(versions: &[String]) -> bool {
+    ["v", package::NIGHTLY].iter().all(|kind| versions.iter().any(|v| v.starts_with(kind)))
 }
 
 fn toggle(set: &mut HashSet<String>, file: &str, exe: &Path) -> bool {
@@ -317,6 +341,9 @@ const TOAST: Duration = Duration::from_secs(5);
 /// Covers beyond this many are dropped again when they are out of sight.
 const MAX_COVERS: usize = 60;
 
+/// So many of OptiScaler's settings are drawn at first, and more with each press.
+const ENTRIES: usize = 20;
+
 enum Art {
     /// The game's program, its store cover and the wanted width.
     Cover(PathBuf, Option<PathBuf>, u32),
@@ -383,6 +410,11 @@ impl App {
             details: Details::default(),
             watch,
             code: TextEdit::new(""),
+            versions: Vec::new(),
+            entry_search: TextEdit::new(""),
+            entry_value: TextEdit::new(""),
+            editing: None,
+            entries_shown: ENTRIES,
             favorites: read_set("favorites.txt"),
             hidden: read_set("hidden.txt"),
             page: Page::Library,
@@ -400,9 +432,7 @@ impl App {
             playing: None,
             new_app: None,
         };
-        if data("undo.txt").exists() {
-            play::undo_leftover(&data("undo.txt")); // the PC or the app stopped while a game ran
-        }
+        let _ = play::undo(&data("undo.txt")); // the PC or the app stopped while a game ran; tried again before the next game
         app.rescan();
         let reporter = app.reporter.clone();
         thread::spawn(move || {
@@ -433,10 +463,14 @@ impl App {
         }
         self.run("Oyunlar aranıyor…", |reporter| {
             let list = thread::spawn(|| anti_cheat_list::load(&data("anticheat.json")));
+            let wiki = thread::spawn(|| compat_list::load(&data("compat.md")));
             let mut found = scanner::scan_all(&data("games.txt"));
             let list = list.join().unwrap_or(None);
             if let Some(list) = &list {
                 found.iter_mut().for_each(|g| scanner::add_listed(g, list));
+            }
+            if let Ok(Some(wiki)) = wiki.join() {
+                found.iter_mut().for_each(|g| g.listed = compat_list::find(&wiki, &g.name)); // the rest of the list is not kept in memory
             }
             let status = count_text(found.len());
             reporter.send(Msg::Found(found, list));
@@ -520,7 +554,7 @@ impl App {
 
     fn play_from_tray(&mut self, exe: &Path, tx: &mut Tx) {
         if let Some(game) = self.rows.iter().map(|r| &r.game).find(|g| g.exe == exe).cloned() {
-            self.play(game);
+            self.play(game, false);
             self.settle(tx);
         }
     }
@@ -528,7 +562,7 @@ impl App {
     fn clean_up(&mut self) {
         self.tray = None; // Windows would otherwise show the icon until the mouse passes over it
         if self.playing.take().is_some() {
-            play::undo_leftover(&data("undo.txt"));
+            let _ = play::undo(&data("undo.txt")); // tried again at the next start
         }
     }
 
@@ -638,6 +672,7 @@ impl App {
                         self.page = Page::Game;
                     }
                     self.details.crashes = Some(found);
+                    self.details.vram = vram::read(exe.parent().unwrap_or(&exe)); // the layer has written what it saved
                 }
             }
             Msg::Started => self.playing = None,
@@ -646,6 +681,15 @@ impl App {
                 match result {
                     Ok(()) => self.status = tf("{0} kapandı.", &[&name]),
                     Err(e) => self.dialog = Some(notice(t("İşlem tamamlanamadı"), explain(&e))),
+                }
+                self.refresh(); // a store may have updated the game before it started
+            }
+            Msg::Versions(versions) => {
+                if !has_all_kinds(&versions) {
+                    self.status = t("Sürüm listesinin tamamı alınamadı. Birazdan bu sekmeyi yeniden aç.").into();
+                }
+                if versions.len() >= self.versions.len() {
+                    self.versions = versions;
                 }
             }
             Msg::VersionChecked(ok) => {
@@ -665,6 +709,7 @@ impl App {
                 self.page = Page::Game;
                 self.tab = Tab::Overview;
                 self.selected = exe;
+                (self.editing, self.entries_shown) = (None, ENTRIES);
                 self.refresh();
             }
             Action::English(english) => {
@@ -685,9 +730,17 @@ impl App {
             Action::Dll(index) => self.dll = index,
             Action::Play => {
                 if let Some(game) = self.selected_game().cloned() {
-                    self.play(game);
+                    self.play(game, false);
                 }
             }
+            Action::PlayWithout => {
+                if let Some(game) = self.selected_game().cloned() {
+                    self.play(game, true);
+                }
+            }
+            Action::MoreEntries => self.entries_shown += ENTRIES,
+            Action::EditEntry(name, value) => (self.editing, self.entry_value) = (Some(name), TextEdit::new(value)),
+            Action::SetEntry(section, key, value) => self.set_entry(section, key, value),
             Action::PlayGame(exe) => self.play_from_tray(&exe, tx),
             Action::Preset(preset) => self.apply_preset(preset),
             Action::CopyCode(code) => {
@@ -695,7 +748,13 @@ impl App {
                 tx.copy(code);
             }
             Action::ApplyCode => self.apply_code(),
-            Action::Tab(tab) => self.tab = tab,
+            Action::Tab(tab) => {
+                self.tab = tab;
+                if tab == Tab::OptiScaler && !has_all_kinds(&self.versions) {
+                    let reporter = self.reporter.clone();
+                    thread::spawn(move || reporter.send(Msg::Versions(package::list())));
+                }
+            }
             Action::Favorite => {
                 toggle(&mut self.favorites, "favorites.txt", &self.selected);
                 self.refresh();
@@ -720,6 +779,7 @@ impl App {
                 let exe = self.selected.clone();
                 self.run("Kaydediliyor…", move |_| play::set_gpu_choice(&exe, choice).map(|()| t("Kaydedildi.").into()));
             }
+            Action::Vram(choice) => self.limit_textures(vram::LIMITS[choice]),
             Action::Profile(profile) => {
                 let exe = self.selected.clone();
                 self.run("Kaydediliyor…", move |_| play::save_profile(&data("profiles.txt"), &exe, profile).map(|()| t("Kaydedildi.").into()));
@@ -728,7 +788,7 @@ impl App {
             Action::RestoreSaves(backup) => self.restore_saves(backup),
             Action::Measure => self.measure(),
             Action::OpenAddress(address) => {
-                let _ = tx.open_url(address); // nothing to undo if it fails
+                let _ = tx.open_url(&address); // nothing to undo if it fails
             }
             Action::CleanShaders => self.clean_shaders(),
             Action::StayInTray(stay) => {
@@ -742,7 +802,7 @@ impl App {
             Action::Choose(setting, choice) => self.choose(setting, choice),
             Action::ResetSettings => self.reset_settings(),
             Action::CopySettings => self.copy_settings(),
-            Action::Install => self.install(),
+            Action::Install(version) => self.install(version),
             Action::UpdateAll => self.update_all(),
             Action::Remove => self.remove(),
             Action::Answer(yes) => {
@@ -776,7 +836,8 @@ impl App {
                 return;
             }
             s.run("Oyun inceleniyor…", move |reporter| {
-                let game = scanner::inspect_exe(&exe).ok_or_else(|| exe.display().to_string())?;
+                let mut game = scanner::inspect_exe(&exe).ok_or_else(|| exe.display().to_string())?;
+                game.listed = compat_list::load(&data("compat.md")).and_then(|wiki| compat_list::find(&wiki, &game.name));
                 fs::create_dir_all(data(""))?;
                 let mut list = fs::File::options().create(true).append(true).open(data("games.txt"))?;
                 write!(list, "{}\r\n", exe.display())?;
@@ -798,10 +859,10 @@ impl App {
         });
     }
 
-    fn install(&mut self) {
+    fn install(&mut self, wanted: Option<String>) {
         let Some(game) = self.selected_game().cloned() else { return };
         let (dll, key) = (installer::DLL_NAMES[self.dll], self.menu_key);
-        self.run("OptiScaler'ın son sürümü alınıyor…", move |reporter| {
+        self.run("OptiScaler hazırlanıyor…", move |reporter| {
             let dir = game.dir();
             if !installer::is_x64(&game.exe)? {
                 return Err(t("Bu dosya 64 bit bir oyun değil. OptiScaler yalnızca 64 bit oyunlarda çalışır.").into());
@@ -818,9 +879,21 @@ impl App {
             if is_new && installer::find(dir, dll).exists() && !reporter.ask(tf("Klasörde zaten {0} var", &[dll]), other_mod, "Devam et") {
                 return Ok(t("Kurulum iptal edildi.").into());
             }
-            let (package, version) = reporter.package()?;
+            let is_nightly = |v: &str| v.starts_with(package::NIGHTLY);
+            let unstable = "Nightly sürümler her gün kendiliğinden hazırlanır ve denenmemiştir. Oyun açılmazsa buradan kararlı sürüme dönebilirsin.";
+            if let Some(wanted) = wanted.as_deref().filter(|w| is_nightly(w) && !game.installed.as_ref().is_some_and(|i| is_nightly(&i.version))) {
+                if !reporter.ask(tf("{0} kurulsun mu?", &[wanted.trim_end_matches(installer::PINNED)]), unstable, "Kur") {
+                    return Ok(t("Kurulum iptal edildi.").into());
+                }
+            }
+            let (package, version) = match wanted {
+                None => reporter.package()?,
+                Some(wanted) => (package::get(&data("packages"), wanted.trim_end_matches(installer::PINNED), &|p| reporter.send(Msg::Progress(p)))?, wanted),
+            };
             reporter.send(Msg::Status(t("Kuruluyor…").into()));
             installer::install(&package, &version, dir, dll)?;
+            settings::adapt(dir)?;
+            let version = version.trim_end_matches(installer::PINNED);
             if is_new {
                 installer::set_menu_key(dir, key)?;
             }
@@ -832,7 +905,7 @@ impl App {
                     reporter.send(Msg::Copy(line));
                 }
             }
-            Ok(tf("{0}: OptiScaler {1} kuruldu. Oyunda {2} tuşuna bas.", &[&game.name, &version, &keys::name(key)]))
+            Ok(tf("{0}: OptiScaler {1} kuruldu. Oyunda {2} tuşuna bas.", &[&game.name, version, &keys::name(key)]))
         });
     }
 
@@ -844,7 +917,7 @@ impl App {
             for game in &outdated {
                 reporter.send(Msg::Status(tf("{0} güncelleniyor…", &[&game.name])));
                 let dll = game.installed.as_ref().map_or(installer::DLL_NAMES[0], |i| &i.dll);
-                if let Err(e) = installer::install(&package, &version, game.dir(), dll) {
+                if let Err(e) = installer::install(&package, &version, game.dir(), dll).and_then(|()| settings::adapt(game.dir())) {
                     failed += &format!("\n{}: {}", game.name, explain(&e)); // one locked game must not stop the others
                 }
             }
@@ -879,7 +952,7 @@ impl App {
     }
 
     /// Runs beside other jobs, because it lasts until the game ends.
-    fn play(&mut self, game: Game) {
+    fn play(&mut self, game: Game, without: bool) {
         if self.playing.is_some() {
             self.status = t("Başka bir oyunun profili hâlâ açık. Önce o oyunu kapat.").into();
             return;
@@ -889,8 +962,8 @@ impl App {
         thread::spawn(move || {
             let profile = play::load_profile(&data("profiles.txt"), &game.exe);
             let started = || reporter.send(Msg::Status(tf("{0} başlatılıyor…", &[&game.name])));
-            let result = fs::create_dir_all(data("")).map_err(Error::from).and_then(|()| play::play(&game, profile, &data("undo.txt"), &started));
-            if profile == Profile::default() && result.is_ok() {
+            let result = fs::create_dir_all(data("")).map_err(Error::from).and_then(|()| play::play(&game, profile, without, &data("undo.txt"), &started));
+            if profile == Profile::default() && !without && result.is_ok() {
                 reporter.send(Msg::Started);
             } else {
                 reporter.send(Msg::GameEnded(result));
@@ -928,6 +1001,26 @@ impl App {
             }
             let lines = libraries::update(&game, &data("libraries"), &|p| reporter.send(Msg::Progress(p)))?;
             Ok(if lines.is_empty() { t("Dosyalar zaten güncel ya da güncellenemiyor.").into() } else { tf("Güncellendi: {0}", &[&lines.join(", ")]) })
+        });
+    }
+
+    fn limit_textures(&mut self, limit: u32) {
+        let Some(game) = self.selected_game().cloned() else { return };
+        self.run("Kaydediliyor…", move |reporter| {
+            let dir = game.dir();
+            if limit > 0 && !installer::is_x64(&game.exe)? {
+                return Err(t("Bu dosya 64 bit bir oyun değil.").into());
+            }
+            let is_new = limit > 0 && vram::read(dir).limit == 0;
+            let anti_cheat = tf("Hile koruması var: {0}", &[&game.anti_cheat_names()]);
+            if is_new && !game.anti_cheats.is_empty() && !reporter.ask(anti_cheat, "Oyunun dosyalarını değiştirmek hesabının banlanmasına yol açabilir.", "Yine de aç") {
+                return Ok(t("VRAM tasarrufu açılmadı.").into());
+            }
+            vram::set(dir, limit)?;
+            if let Some(user) = win::user_folder(game.prefix.as_deref()) {
+                vram::set_pools(&game.root, &user.join("AppData").join("Local"), limit)?;
+            }
+            Ok(t(if limit > 0 { "VRAM tasarrufu açık. Oyunu yeniden başlatınca geçerli olur." } else { "VRAM tasarrufu kapatıldı, dosyaları silindi." }).into())
         });
     }
 
@@ -977,10 +1070,10 @@ impl App {
                 reporter.send(Msg::Status(t("Yönetici iznini onayla ve oyuna dön. Ölçüm 1 dakika sürer.").into()));
             };
             let result = play::measure(&game, &data("presentmon"), &|p| reporter.send(Msg::Progress(p)), &started)?;
-            let Some((average, low)) = result else { return Ok(t("Ölçüm iptal edildi.").into()) };
+            let Some((average, low, vram)) = result else { return Ok(t("Ölçüm iptal edildi.").into()) };
             let code = installer::installed(game.dir()).map(|i| settings::to_code(&i.settings)).unwrap_or_default();
             let time = win::local_time().get(..16).unwrap_or_default().replacen(['-'], "-", 2);
-            play::save_measurement(&data("fps.txt"), &game.exe, &Measurement { time, average, low, code })?;
+            play::save_measurement(&data("fps.txt"), &game.exe, &Measurement { time, average, low, code, vram })?;
             Ok(tf("Ortalama {0} FPS  ·  %1 düşük {1}", &[&format!("{average:.0}"), &format!("{low:.0}")]))
         });
     }
@@ -1011,6 +1104,18 @@ impl App {
         self.run("OptiScaler ayarları", move |_| {
             setting.choose(&dir, choice)?;
             Ok(tf("Kaydedildi: {0}. Oyun açıksa yeniden başlat.", &[t(setting.label)]))
+        });
+    }
+
+    fn set_entry(&mut self, section: String, key: String, value: String) {
+        let Some(dir) = self.selected_game().map(|g| g.dir().to_path_buf()) else { return };
+        self.editing = None;
+        self.run("Kaydediliyor…", move |_| {
+            // A line break would add lines of its own to the file.
+            let value: String = value.chars().filter(|c| !c.is_control()).collect();
+            let value = if value.trim().is_empty() { "auto" } else { value.trim() };
+            core::ini::set(&dir, &[(&section, &key, value)])?;
+            Ok(tf("Kaydedildi: {0}. Oyun açıksa yeniden başlat.", &[&key]))
         });
     }
 

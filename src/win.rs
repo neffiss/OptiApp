@@ -17,6 +17,7 @@ use windows_sys::Win32::System::Com::CoTaskMemFree;
 use windows_sys::Win32::System::Diagnostics::ToolHelp::*;
 use windows_sys::Win32::System::IO::DeviceIoControl;
 use windows_sys::Win32::System::Ioctl::{IOCTL_STORAGE_QUERY_PROPERTY, StorageDeviceSeekPenaltyProperty};
+use windows_sys::Win32::System::Performance::*;
 use windows_sys::Win32::System::Power::{PowerGetActiveScheme, PowerSetActiveScheme};
 use windows_sys::Win32::System::SystemInformation::{GetLocalTime, GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows_sys::Win32::System::Threading::*;
@@ -360,6 +361,29 @@ pub fn local_time() -> String {
 }
 
 /// Process number and program file of everything that runs, as far as this user may see it.
+/// Bytes of the graphics card's own memory that a program uses, as in the Task Manager. 0 when unknown.
+pub fn video_memory(id: u32) -> u64 {
+    let path = wide(format!(r"\GPU Process Memory(pid_{id}_*)\Dedicated Usage"));
+    let (mut query, mut counter) = (null_mut(), null_mut());
+    let (mut size, mut count, mut sum) = (0, 0, 0);
+    // SAFETY: Windows says how large the list is, and it is only read when that size was filled.
+    unsafe {
+        if PdhOpenQueryW(null(), 0, &mut query) != 0 {
+            return 0;
+        }
+        if PdhAddEnglishCounterW(query, path.as_ptr(), 0, &mut counter) == 0 && PdhCollectQueryData(query) == 0 {
+            PdhGetFormattedCounterArrayW(counter, PDH_FMT_LARGE, &mut size, &mut count, null_mut());
+            let mut list = vec![0u64; (size as usize).div_ceil(8)];
+            let items = list.as_mut_ptr().cast::<PDH_FMT_COUNTERVALUE_ITEM_W>();
+            if size > 0 && PdhGetFormattedCounterArrayW(counter, PDH_FMT_LARGE, &mut size, &mut count, items) == 0 {
+                sum = (0..count as usize).map(|i| (*items.add(i)).FmtValue.Anonymous.largeValue.max(0) as u64).sum();
+            }
+        }
+        PdhCloseQuery(query);
+    }
+    sum
+}
+
 pub fn processes() -> Vec<(u32, PathBuf)> {
     let mut found = Vec::new();
     // SAFETY: all handles are checked and closed, and the path buffer is passed with its length.

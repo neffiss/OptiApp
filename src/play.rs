@@ -1,10 +1,11 @@
 //! What changes while a game runs (power plan, refresh rate, HDR), which graphics card it uses, and how fast it runs.
-use crate::core::installer::hash;
+use crate::core::installer::{self, hash};
 use crate::core::{Error, Game, Result, download, fetch, lower};
 use crate::strings::t;
 use crate::win;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::thread;
 use std::time::Duration;
 
@@ -38,8 +39,9 @@ pub fn save_profile(file: &Path, exe: &Path, profile: Profile) -> Result<()> {
 }
 
 /// What has to be put back after the game. Kept in a file, so it also happens after a crash or a power cut.
-fn undo(file: &Path) {
-    let Ok(text) = fs::read_to_string(file) else { return };
+pub fn undo(file: &Path) -> Result<()> {
+    let Ok(text) = fs::read_to_string(file) else { return Ok(()) };
+    let mut result = Ok(());
     for line in text.lines() {
         match line.split_once('=') {
             Some(("power", plan)) => {
@@ -49,14 +51,16 @@ fn undo(file: &Path) {
                 win::set_hdr(false);
             }
             Some(("rate", _)) => win::reset_refresh_rate(),
+            Some(("optiscaler", dir)) => result = installer::put_back(Path::new(dir)).inspect_err(|_| {
+                let _ = fs::write(file, line); // tried again at the next start
+            }),
             _ => {}
         }
     }
-    let _ = fs::remove_file(file);
-}
-
-pub fn undo_leftover(file: &Path) {
-    undo(file);
+    if result.is_ok() {
+        let _ = fs::remove_file(file);
+    }
+    result
 }
 
 pub fn running(root: &Path) -> Vec<(u32, PathBuf)> {
@@ -64,8 +68,8 @@ pub fn running(root: &Path) -> Vec<(u32, PathBuf)> {
     win::processes().into_iter().filter(|(_, path)| Path::new(&lower(path)).starts_with(&root)).collect()
 }
 
-/// Applies the profile, starts the game, waits until it ends and puts everything back.
-pub fn play(game: &Game, profile: Profile, undo_file: &Path, started: &dyn Fn()) -> Result<()> {
+/// Applies the profile, starts the game, waits until it ends and puts everything back. `without`: OptiScaler is off meanwhile.
+pub fn play(game: &Game, profile: Profile, without: bool, undo_file: &Path, started: &dyn Fn()) -> Result<()> {
     let start = || {
         if !cfg!(windows) && game.launch.is_empty() {
             return Err(std::io::Error::other(t("Bu oyunu kendi başlatıcısından aç."))); // Linux cannot start an .exe by itself
@@ -73,19 +77,21 @@ pub fn play(game: &Game, profile: Profile, undo_file: &Path, started: &dyn Fn())
         let target = if game.launch.is_empty() { game.exe.to_string_lossy().into_owned() } else { game.launch.clone() };
         win::open(&target, game.dir())
     };
-    if profile == Profile::default() {
+    undo(undo_file)?; // left over when an earlier game's files were still in use
+    if profile == Profile::default() && !without {
         start()?;
         started();
         return Ok(());
     }
-    if undo_file.exists() {
-        return Err(t("Başka bir oyunun profili hâlâ açık. Önce o oyunu kapat.").into());
-    }
     let plan = win::power_plan().filter(|p| profile.power && *p != win::HIGH_PERFORMANCE);
-    let mut text = String::new();
+    let mut text = if without { format!("optiscaler={}\n", game.dir().display()) } else { String::new() };
     text += &plan.map(|p| format!("power={p:032x}\n")).unwrap_or_default();
     text += if profile.rate > 0 { "rate=1\n" } else { "" };
     fs::write(undo_file, &text)?; // before the first change
+    if without && let Err(e) = installer::set_aside(game.dir()) {
+        undo(undo_file)?;
+        return Err(e);
+    }
     if plan.is_some() {
         win::set_power_plan(win::HIGH_PERFORMANCE);
     }
@@ -100,7 +106,7 @@ pub fn play(game: &Game, profile: Profile, undo_file: &Path, started: &dyn Fn())
         started();
         wait_for_end(&game.root);
     }
-    undo(undo_file);
+    undo(undo_file)?;
     Ok(result?)
 }
 
@@ -150,13 +156,15 @@ pub struct Measurement {
     pub low: f64,
     /// The OptiScaler settings at that time as a sharing code, or "" without OptiScaler.
     pub code: String,
+    /// The most video memory the game used, in megabytes. 0: not measured.
+    pub vram: u64,
 }
 
 pub fn load_measurements(file: &Path, exe: &Path) -> Vec<Measurement> {
     let read = |line: &str| {
         let mut parts = line.split('\t');
         (parts.next()?.to_lowercase() == lower(exe)).then_some(())?;
-        Some(Measurement { time: parts.next()?.into(), average: parts.next()?.parse().ok()?, low: parts.next()?.parse().ok()?, code: parts.next()?.into() })
+        Some(Measurement { time: parts.next()?.into(), average: parts.next()?.parse().ok()?, low: parts.next()?.parse().ok()?, code: parts.next()?.into(), vram: parts.next().and_then(|v| v.parse().ok()).unwrap_or(0) })
     };
     let mut found: Vec<Measurement> = fs::read_to_string(file).unwrap_or_default().lines().filter_map(read).collect();
     found.reverse(); // newest first
@@ -167,7 +175,7 @@ pub fn save_measurement(file: &Path, exe: &Path, m: &Measurement) -> Result<()> 
     use std::io::Write;
     file.parent().map_or(Ok(()), fs::create_dir_all)?;
     let mut file = fs::File::options().create(true).append(true).open(file)?;
-    Ok(write!(file, "{}\t{}\t{:.1}\t{:.1}\t{}\r\n", exe.display(), m.time, m.average, m.low, m.code)?)
+    Ok(write!(file, "{}\t{}\t{:.1}\t{:.1}\t{}\t{}\r\n", exe.display(), m.time, m.average, m.low, m.code, m.vram)?)
 }
 
 /// Average FPS and 1% low from PresentMon's table. Uses what reached the screen, so generated frames count too.
@@ -210,11 +218,11 @@ pub fn present_mon_asset(json: &str) -> Option<(String, String)> {
 
 pub const SECONDS: u32 = 60;
 
-/// Measures the running game for a minute. None when the user refused the administrator question.
-pub fn measure(game: &Game, dir: &Path, progress: &dyn Fn(f32), started: &dyn Fn()) -> Result<Option<(f64, f64)>> {
+/// Measures the running game for a minute: average FPS, 1% low and megabytes of video memory. None when the user refused the administrator question.
+pub fn measure(game: &Game, dir: &Path, progress: &dyn Fn(f32), started: &dyn Fn()) -> Result<Option<(f64, f64, u64)>> {
     let processes = running(&game.root);
     let main = processes.iter().find(|(_, path)| lower(path) == lower(&game.exe)).or(processes.first());
-    let (id, _) = main.ok_or(t("Önce oyunu başlat, sonra buraya dönüp ölçümü başlat."))?;
+    let &(id, _) = main.ok_or(t("Önce oyunu başlat, sonra buraya dönüp ölçümü başlat."))?;
     fs::create_dir_all(dir)?;
     let tool = dir.join("PresentMon.exe");
     let release = fetch("https://api.github.com/repos/GameTechDev/PresentMon/releases/latest");
@@ -236,14 +244,26 @@ pub fn measure(game: &Game, dir: &Path, progress: &dyn Fn(f32), started: &dyn Fn
         "--process_id {id} --output_file \"{}\" --delay 5 --timed {SECONDS} --terminate_after_timed --terminate_on_proc_exit --session_name OptiApp --stop_existing_session --no_console_stats",
         table.display()
     );
-    if win::run_as_admin(&tool, &arguments)?.is_none() {
+    let (is_done, peak) = (AtomicBool::new(false), AtomicU64::new(0));
+    let answer = thread::scope(|scope| {
+        scope.spawn(|| {
+            while !is_done.load(Relaxed) {
+                peak.fetch_max(win::video_memory(id), Relaxed);
+                thread::park_timeout(Duration::from_secs(3));
+            }
+        });
+        let answer = win::run_as_admin(&tool, &arguments);
+        is_done.store(true, Relaxed);
+        answer
+    });
+    if answer?.is_none() {
         return Ok(None);
     }
     let not_measured = || -> Error { t("Oyundan yeterli kare gelmedi. Ölçüm sürerken oyuna geri dön ve oynamaya devam et.").into() };
     let text = fs::read_to_string(&table).map_err(|_| not_measured())?;
     let _ = fs::remove_file(&table);
-    let result = parse_frames(&text).ok_or_else(not_measured)?;
-    Ok(Some(result))
+    let (average, low) = parse_frames(&text).ok_or_else(not_measured)?;
+    Ok(Some((average, low, peak.into_inner() >> 20)))
 }
 
 /// "+38%" from the older to the newer value.

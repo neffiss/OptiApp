@@ -1,5 +1,5 @@
 //! The OptiScaler settings that can be changed from the app. Values are the ones OptiScaler.ini documents.
-use crate::core::{Result, ini};
+use crate::core::{Result, ini, installer, package};
 use std::path::Path;
 
 pub struct Setting {
@@ -197,6 +197,18 @@ pub fn from_code(code: &str) -> Option<Vec<Option<usize>>> {
     (letters.len() == SETTINGS.len()).then(|| letters.iter().zip(&SETTINGS).map(choice).collect())?
 }
 
+/// After another version was installed: its names for the values that OptiScaler 10 renamed.
+pub fn adapt(dir: &Path) -> Result<()> {
+    let values = ini::read(dir);
+    for setting in &SETTINGS {
+        let now = setting.values(&values);
+        if now.iter().any(|v| ["fsr31", "fsr31_12", "nukems"].contains(v)) {
+            setting.write(dir, &now)?;
+        }
+    }
+    Ok(())
+}
+
 fn same(a: &str, b: &str) -> bool {
     match (a.parse::<f64>(), b.parse::<f64>()) {
         (Ok(a), Ok(b)) => (a - b).abs() < 0.001, // OptiScaler saves 0.4 as 0.400000
@@ -205,9 +217,19 @@ fn same(a: &str, b: &str) -> bool {
 }
 
 impl Setting {
-    /// The values now in the file; a missing line means "auto", as in OptiScaler.
+    /// The values now in the file, by their names before OptiScaler 10; a missing line means "auto", as in OptiScaler.
     pub fn values<'a>(&self, values: &'a ini::Values) -> Vec<&'a str> {
-        self.keys.iter().map(|(section, key, _)| values.get(&ini::name(section, key)).map_or("auto", |v| v.as_str())).collect()
+        let read = |(section, key, _): &(&str, &str, &str)| match values.get(&ini::name(section, key)).map_or("auto", |v| v.as_str()) {
+            v if v.eq_ignore_ascii_case("ffx") || v.eq_ignore_ascii_case("fsr31") => "fsr31",
+            v if v.eq_ignore_ascii_case("ffx_12") || v.eq_ignore_ascii_case("fsr31_12") => "fsr31_12",
+            v if v.eq_ignore_ascii_case("nvngxfg") || v.eq_ignore_ascii_case("nukems") => "nukems",
+            v => v,
+        };
+        let mut now: Vec<&str> = self.keys.iter().map(read).collect();
+        if self.keys[0].1 == "FGInput" && now[0] == "nukems" && now[1] == "auto" {
+            now[1] = "nukems"; // version 10 leaves the output on "auto"
+        }
+        now
     }
 
     /// Which choice the file has, or None for a combination made elsewhere, such as in OptiScaler's own menu.
@@ -234,7 +256,12 @@ impl Setting {
     }
 
     pub fn write(&self, dir: &Path, values: &[&str]) -> Result<()> {
-        let lines: Vec<_> = self.keys.iter().zip(values).map(|((section, key, _), value)| (*section, *key, *value)).collect();
+        let is_v10 = installer::version(dir).is_some_and(|v| package::is_v10(&v));
+        let name = |key: &str, value| match value {
+            "nukems" if is_v10 => if key == "FGInput" { "nvngxfg" } else { "auto" },
+            _ => value,
+        };
+        let lines: Vec<_> = self.keys.iter().zip(values).map(|((section, key, _), value)| (*section, *key, name(key, *value))).collect();
         ini::set(dir, &lines)
     }
 }

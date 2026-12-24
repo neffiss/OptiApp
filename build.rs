@@ -36,8 +36,41 @@ fn node(key: &str, value: &[u8], value_len: usize, is_text: bool, children: &[Ve
     out
 }
 
+/// What Windows shows as a program file's details. OptiApp recognises its own files by the name in it.
+fn version_info(out: &mut Vec<u8>, name: &str) {
+    let version = std::env::var("CARGO_PKG_VERSION").unwrap();
+    let parts: Vec<u32> = version.split('.').map(|p| p.parse().unwrap()).collect();
+    let number = [parts[0] << 16 | parts[1], parts[2] << 16];
+    let fixed = [0xFEEF_04BD, 0x10000, number[0], number[1], number[0], number[1], 0x3F, 0, 0x40004, 1, 0, 0, 0];
+    let fixed: Vec<u8> = fixed.iter().flat_map(|v: &u32| v.to_le_bytes()).collect();
+    let texts = [("FileDescription", "OptiApp"), ("ProductName", "OptiApp"), ("FileVersion", &version), ("ProductVersion", &version), ("OriginalFilename", name)];
+    let texts: Vec<_> = texts.iter().map(|(k, v)| node(k, &wide(v), v.len() + 1, true, &[])).collect();
+    let table = node("040904b0", &[], 0, true, &texts);
+    let translation = node("Translation", &[0x09, 0x04, 0xB0, 0x04], 4, false, &[]);
+    let info = node("VS_VERSION_INFO", &fixed, fixed.len(), false, &[node("StringFileInfo", &[], 0, true, &[table]), node("VarFileInfo", &[], 0, true, &[translation])]);
+    resource(out, 16, 1, &info);
+}
+
+/// Compiles the file that OptiApp puts beside games; it becomes a part of OptiApp.exe.
+fn build_layer(out_dir: &Path) {
+    let mut out = Vec::new();
+    resource(&mut out, 0, 0, &[]);
+    version_info(&mut out, "OptiApp-VRAM.dll");
+    std::fs::write(out_dir.join("vram.res"), out).unwrap();
+    let mut rustc = std::process::Command::new(std::env::var_os("RUSTC").unwrap());
+    rustc.args(["--edition=2024", "--crate-type=cdylib", "--crate-name=vram", "--target", &std::env::var("TARGET").unwrap()]);
+    rustc.args(["opt-level=s", "panic=abort", "strip=symbols", "lto=fat", "target-feature=+crt-static"].map(|o| format!("-C{o}")));
+    rustc.arg(format!("-Clink-arg={}", out_dir.join("vram.res").display()));
+    if let Some(linker) = std::env::var_os("RUSTC_LINKER") {
+        rustc.arg("-C").arg(format!("linker={}", linker.display()));
+    }
+    let status = rustc.arg("-o").arg(out_dir.join("vram.dll")).arg("layer/vram.rs").status().unwrap();
+    assert!(status.success(), "layer/vram.rs");
+}
+
 fn main() {
     println!("cargo:rerun-if-changed=OptiApp.ico");
+    println!("cargo:rerun-if-changed=layer");
     let out_dir = std::env::var("OUT_DIR").unwrap();
     let mut out = Vec::new();
     resource(&mut out, 0, 0, &[]); // marks the file as a 32-bit resource file
@@ -61,17 +94,8 @@ fn main() {
     }
     resource(&mut out, 14, 1, &group);
 
-    let version = std::env::var("CARGO_PKG_VERSION").unwrap();
-    let parts: Vec<u32> = version.split('.').map(|p| p.parse().unwrap()).collect();
-    let number = [parts[0] << 16 | parts[1], parts[2] << 16];
-    let fixed = [0xFEEF_04BD, 0x10000, number[0], number[1], number[0], number[1], 0x3F, 0, 0x40004, 1, 0, 0, 0];
-    let fixed: Vec<u8> = fixed.iter().flat_map(|v: &u32| v.to_le_bytes()).collect();
-    let texts = [("FileDescription", "OptiApp"), ("ProductName", "OptiApp"), ("FileVersion", &version), ("ProductVersion", &version), ("OriginalFilename", "OptiApp.exe")];
-    let texts: Vec<_> = texts.iter().map(|(k, v)| node(k, &wide(v), v.len() + 1, true, &[])).collect();
-    let table = node("040904b0", &[], 0, true, &texts);
-    let translation = node("Translation", &[0x09, 0x04, 0xB0, 0x04], 4, false, &[]);
-    let info = node("VS_VERSION_INFO", &fixed, fixed.len(), false, &[node("StringFileInfo", &[], 0, true, &[table]), node("VarFileInfo", &[], 0, true, &[translation])]);
-    resource(&mut out, 16, 1, &info);
+    version_info(&mut out, "OptiApp.exe");
+    build_layer(Path::new(&out_dir));
 
     let file = Path::new(&out_dir).join("app.res");
     std::fs::write(&file, out).unwrap();

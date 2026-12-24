@@ -83,7 +83,7 @@ pub fn add_hints(crashes: &mut [Crash], system_xml: &str) {
     }
 }
 
-fn dirs_in(dir: &Path) -> Vec<PathBuf> {
+pub fn dirs_in(dir: &Path) -> Vec<PathBuf> {
     let items = fs::read_dir(dir).into_iter().flatten().flatten();
     items.filter(|i| i.file_type().is_ok_and(|t| t.is_dir())).map(|i| i.path()).collect()
 }

@@ -1,5 +1,6 @@
 //! The pages: the library, one game, the PC and the app's own settings.
 use super::*;
+use crate::core::compat_list::Support;
 use crate::system::{Level, size_text};
 use crate::widgets::*;
 use rune::{Cursor, Edge, Icon, Key, KeyEvent, PhysicalInput, ScrollSpec, Spring, Transition, icon as picture};
@@ -36,9 +37,12 @@ pub enum Filter {
 #[derive(Default)]
 pub struct Details {
     pub libraries: Vec<Library>,
+    pub entries: Vec<core::ini::Entry>, // all of OptiScaler's settings
     pub occupied: Vec<(&'static str, String)>,
     pub profile: Profile,
     pub gpu: usize,
+    pub vram: vram::State,
+    pub small_pools: bool, // of an Unreal Engine 5 game
     pub backups: Vec<String>,
     pub measurements: Vec<Measurement>,
     pub crashes: Option<std::result::Result<Vec<Crash>, String>>, // None: still looking
@@ -47,11 +51,15 @@ pub struct Details {
 impl Details {
     pub fn read(game: &Game) -> Self {
         let documents = win::documents().unwrap_or_default();
+        let local = win::user_folder(game.prefix.as_deref()).unwrap_or_default().join("AppData").join("Local");
         Details {
             libraries: libraries::list(game),
+            entries: if game.installed.is_some() { core::ini::entries(game.dir()) } else { Vec::new() },
             occupied: installer::occupied(game.dir()),
             profile: play::load_profile(&data("profiles.txt"), &game.exe),
             gpu: play::gpu_choice(&game.exe),
+            vram: vram::read(game.dir()),
+            small_pools: vram::has_small_pools(&game.root, &local),
             backups: care::backups(&care::backup_dir(&documents, &game.name)),
             measurements: play::load_measurements(&data("fps.txt"), &game.exe),
             crashes: None,
@@ -301,7 +309,7 @@ impl App {
             art = art.child(rune::row().pin(Some(8.0), Some(8.0), None, None).child(badge(&icon::SHIELD, colors().danger)));
         }
         let (line, color) = match (&game.installed, game.badge()) {
-            (Some(_), badge) => (badge, if game.outdated() { colors().amber } else { colors().good }),
+            (Some(installed), badge) => (badge, if game.outdated() || !installed.damaged.is_empty() { colors().amber } else { colors().good }),
             (None, badge) if badge.is_empty() => (size_text(game.size), k.c.text_faint),
             (None, badge) => (badge, k.c.text_muted),
         };
@@ -392,15 +400,16 @@ impl App {
     fn hero_buttons(&self, game: &Game) -> El {
         let supported = !game.upscalers.is_empty();
         let install = match &game.installed {
-            Some(_) if game.outdated() => Some(tf("{0} sürümüne güncelle", &[&package::latest().unwrap_or_default()])),
+            Some(_) if game.outdated() => Some((tf("{0} sürümüne güncelle", &[&package::latest().unwrap_or_default()]), None)),
+            Some(i) if !i.damaged.is_empty() => Some((t("Onar").into(), Some(i.tag()))),
             Some(_) => None,
-            None if supported => Some(t("OptiScaler'ı kur").into()),
-            None => Some(t("Yine de kur").into()),
+            None if supported => Some((t("OptiScaler'ı kur").into(), None)),
+            None => Some((t("Yine de kur").into(), None)),
         };
         let play = t("Oyunu başlat");
         let (first, second) = match install {
-            Some(label) if supported || game.installed.is_some() => (self.primary(&icon::DOWNLOAD, &label, Action::Install).key("install"), Some(self.button(&icon::PLAY, play, Action::Play).key("play"))),
-            other => (self.primary(&icon::PLAY, play, Action::Play).key("play"), other.map(|label| self.button(&icon::DOWNLOAD, &label, Action::Install).key("install"))),
+            Some((label, version)) if supported || game.installed.is_some() => (self.primary(&icon::DOWNLOAD, &label, Action::Install(version)).key("install"), Some(self.button(&icon::PLAY, play, Action::Play).key("play"))),
+            other => (self.primary(&icon::PLAY, play, Action::Play).key("play"), other.map(|(label, version)| self.button(&icon::DOWNLOAD, &label, Action::Install(version)).key("install"))),
         };
         let favorite = self.favorites.contains(&core::lower(&game.exe));
         let (star, star_name) = if favorite { (&icon::STAR_FULL, t("Favorilerden çıkar")) } else { (&icon::STAR, t("Favorilere ekle")) };
@@ -422,14 +431,37 @@ impl App {
             let why = t("OptiScaler ile online oynarsan hesabın banlanabilir. Yalnızca çevrimdışı ve hile koruması kapalıyken kullan.");
             list.push(warning(k, &tf("Hile koruması var: {0}", &[&game.anti_cheat_names()]), 17.0, why, colors().danger));
         }
-        if game.upscalers.is_empty() {
+        let works = game.listed.as_ref().is_some_and(|l| l.support == Support::Yes);
+        if game.upscalers.is_empty() && !works {
             let why = t("OptiScaler büyük ihtimalle çalışmaz. Kurmadan önce oyunun grafik ayarlarına bak: bu seçeneklerden biri yoksa kurma.");
             list.push(warning(k, t("Bu oyunda DLSS, FSR ya da XeSS bulunamadı"), 19.0, why, colors().amber));
-        } else if game.frame_gen.is_empty() {
+        } else if !game.upscalers.is_empty() && game.frame_gen.is_empty() {
             let why = t("Görüntü ölçekleme çalışabilir. FG için tek yol OptiScaler menüsündeki OptiFG; deneysel ve yalnızca DirectX 12 oyunlarında var.");
             list.push(warning(k, t("Kare üretimi (FG) bulunamadı"), 15.0, why, colors().amber));
         }
         list
+    }
+
+    /// What OptiScaler's wiki says about the game.
+    fn wiki_card(&self, game: &Game) -> Option<El> {
+        let k = &self.kit;
+        let listed = game.listed.as_ref()?;
+        let (color, support) = match listed.support {
+            Support::Yes => (colors().good, t("OptiScaler bu oyunda çalışıyor.")),
+            Support::WithMod => (colors().amber, t("Yalnızca ek bir modla çalışıyor.")),
+            Support::OneSystem => (colors().amber, t("Yalnızca Windows'ta ya da yalnızca Linux'ta çalışıyor.")),
+            Support::No => (colors().danger, t("OptiScaler bu oyunda çalışmıyor.")),
+        };
+        let mut parts = vec![row().w_full().gap(9.0).center_y().child(dot(8.0, color)).child(words(support, medium(13.5), k.c.text_base))];
+        if !listed.inputs.is_empty() {
+            parts.push(words(tf("Oyunda açılacak seçenek: {0}", &[&listed.inputs]), font(13.0), k.c.text_base));
+        }
+        if !listed.note.is_empty() {
+            parts.push(words(&listed.note, font(13.0), k.c.text_base));
+        }
+        parts.push(note(k, &tf("OptiScaler wiki'sindeki \"{0}\" kaydından. Oyuncular yazıyor, İngilizce.", &[&listed.name])));
+        parts.push(buttons([Some(self.plain_button(t("Wiki sayfasını aç"), Action::OpenAddress(listed.address.clone())))]));
+        Some(card(k, t("Uyumluluk"), parts))
     }
 
     fn overview(&self, game: &Game, width: f32) -> Vec<El> {
@@ -437,6 +469,7 @@ impl App {
         let muted = self.kit.c.text_muted;
         let details = &self.details;
         let (color, optiscaler) = match &game.installed {
+            Some(i) if !i.damaged.is_empty() => (danger, t("Dosyaları değişmiş ya da silinmiş, çalışmayabilir. Oyun güncellenmiş olabilir.").into()),
             Some(i) if game.outdated() => (amber, tf("{0} kurulu, {1} çıktı. Güncellerken ayarların korunur.", &[&i.version, &package::latest().unwrap_or_default()])),
             Some(i) => (good, tf("{0} kurulu. Oyunda {1} tuşuyla menüyü aç.", &[&i.version, &keys::name(i.menu_key())])),
             None if game.upscalers.is_empty() => (muted, t("Kurulu değil.").into()),
@@ -479,6 +512,7 @@ impl App {
         ];
         let list: Vec<Tile> = list.into_iter().filter(|tile| cfg!(windows) || !matches!(tile.action, Some(Action::Tab(Tab::Speed)))).collect();
         let mut parts = self.warnings(game);
+        parts.extend(self.wiki_card(game));
         parts.push(tiles(&self.kit, if width > 900.0 { 3 } else { 2 }, 96.0, list));
         parts
     }
@@ -494,14 +528,21 @@ impl App {
                 let copy = self.button(&icon::COPY, t("Kopyala"), Action::CopyCode(line.clone()));
                 parts.push(card(k, t("Başlatma seçeneği"), [note(k, t(LAUNCH_HELP)), option(k, &line, "", copy)]));
             }
+            if !installed.damaged.is_empty() {
+                let why = tf("Değişen ya da silinen: {0}. Bunu genellikle bir oyun güncellemesi yapar. Onarınca ayarların korunur.", &[&installed.damaged.join(", ")]);
+                parts.push(warning(k, t("OptiScaler'ın dosyaları bozulmuş"), 15.0, &why, colors().danger));
+            }
             parts.extend(self.settings(&installed.settings, layer));
-            let list = [self.button(&icon::REFRESH, t("Yeniden kur"), Action::Install), self.danger_button(t("Kaldır"), Action::Remove)];
-            parts.push(card(k, t("Kurulum"), [note(k, t("Kaldırınca oyunun orijinal dosyaları geri yüklenir.")), buttons(list.map(Some))]));
+            let without = self.button(&icon::PLAY, t("OptiScaler'sız başlat"), Action::PlayWithout);
+            let list = [self.button(&icon::REFRESH, t("Yeniden kur"), Action::Install(Some(installed.tag()))), without, self.danger_button(t("Kaldır"), Action::Remove)];
+            let about = t("OptiScaler'sız başlatınca dosyaları oyun kapanana kadar devre dışı kalır, ama klasörde durur. Online oynayacaksan kaldır. Kaldırınca oyunun orijinal dosyaları geri yüklenir.");
+            parts.push(card(k, t("Kurulum"), [self.version_choice(Some(installed), layer), note(k, about), buttons(list.map(Some))]));
         } else {
             parts.extend(self.warnings(game));
             let what = t("Oyunun DLSS, FSR ya da XeSS seçeneğini istediğin teknolojiyle değiştirir. Örneğin DLSS'i olmayan bir ekran kartında DLSS'li oyunu FSR ile açar. Kurunca ayarları burada çıkar.");
-            parts.push(card(k, t("OptiScaler ne yapar?"), [note(k, what)]));
+            parts.push(card(k, t("OptiScaler ne yapar?"), [note(k, what), self.version_choice(None, layer)]));
         }
+        parts.extend(self.wiki_card(game));
         let occupied: Vec<&str> = self.details.occupied.iter().map(|(name, _)| *name).collect();
         if let (Some((name, owner)), None) = (self.details.occupied.first(), &game.installed) {
             let owner = if owner.is_empty() { t("oyunun ya da başka bir modun") } else { owner };
@@ -511,6 +552,21 @@ impl App {
         }
         parts.extend(self.advanced(game));
         parts
+    }
+
+    /// Picking a version installs it.
+    fn version_choice(&self, installed: Option<&core::Installed>, layer: &mut Vec<El>) -> El {
+        let versions = self.versions.clone();
+        let newest = package::latest().map_or_else(|| t("En yeni kararlı").into(), |v| tf("En yeni kararlı ({0})", &[&v]));
+        let options: Vec<String> = [newest].into_iter().chain(versions.iter().cloned()).collect();
+        let current = installed.and_then(|i| if i.pinned { versions.iter().position(|v| *v == i.version).map(|p| p + 1) } else { Some(0).filter(|_| !self.is_old(i)) });
+        let shown = installed.map_or(t("Sürüm seç"), |i| &i.version);
+        let help = t("Seçince hemen kurulur, ayarların korunur. Seçtiğin sürüm, sen değiştirene kadar güncellenmez. Nightly sürümler denenmemiştir.");
+        self.choice(layer, t("Sürüm"), help, shown, &options, current, move |i| Action::Install(i.checked_sub(1).map(|i| versions[i].clone() + installer::PINNED)))
+    }
+
+    fn is_old(&self, installed: &core::Installed) -> bool {
+        package::latest().is_some_and(|latest| latest != installed.version)
     }
 
     fn settings(&self, values: &core::ini::Values, layer: &mut Vec<El>) -> [El; 3] {
@@ -550,10 +606,49 @@ impl App {
             let copy = self.button(&icon::COPY, t("Kodumu kopyala"), Action::CopyCode(settings::to_code(&installed.settings)));
             let what = t("Kodu bir arkadaşına gönder ya da ondan gelen kodu yapıştır. Kod yalnızca yukarıdaki ayarları içerir.");
             parts.push(card(k, t("Ayarları paylaş"), [note(k, what), buttons([Some(copy), Some(code), apply])]));
+            parts.push(self.entry_list());
         }
         let change = if game.installed.is_none() { self.plain_button(t("Değiştir"), Action::ChangeExe) } else { el() };
         parts.push(card(k, t("Oyun dosyası"), [option(k, &game.exe.to_string_lossy(), "", change)]));
         parts
+    }
+
+    /// All of OptiScaler's settings, with its own explanations.
+    fn entry_list(&self) -> El {
+        let k = &self.kit;
+        let search = TextInput::new(&self.entry_search).placeholder(t("Ayar ara")).label(t("Ayar ara")).leading_icon(&icon::SEARCH).width(None).height(HEIGHT);
+        let search = search.on_edit(|s: &mut App| &mut s.entry_search).on_change(|s: &mut App, _| s.entries_shown = ENTRIES).build(k);
+        let wanted = self.entry_search.text.trim().to_lowercase();
+        let matches = |e: &&core::ini::Entry| [&e.section, &e.key, &e.help].iter().any(|text| text.to_lowercase().contains(&wanted));
+        let found: Vec<_> = self.details.entries.iter().filter(matches).collect();
+        let what = t("Açıklamalar OptiScaler'ın kendi dosyasından, İngilizce. Bilmediğin bir ayarı \"auto\" olarak bırak.");
+        let mut rows = vec![note(k, what), search];
+        rows.extend(found.iter().take(self.entries_shown).map(|e| self.entry_row(e)));
+        match found.len() {
+            0 => rows.push(note(k, t("Aramana uyan ayar yok."))),
+            count if count > self.entries_shown => rows.push(buttons([Some(self.plain_button(&tf("Daha fazla göster ({0})", &[&(count - self.entries_shown).to_string()]), Action::MoreEntries))])),
+            _ => {}
+        }
+        card(k, t("Bütün ayarlar"), rows)
+    }
+
+    fn entry_row(&self, entry: &core::ini::Entry) -> El {
+        let k = &self.kit;
+        let name = core::ini::name(&entry.section, &entry.key);
+        let set = |value: &str| Action::SetEntry(entry.section.clone(), entry.key.clone(), value.into());
+        let label = format!("{}  ·  {}", entry.key, entry.section);
+        let control = if self.editing.as_ref() == Some(&name) {
+            let (section, key) = (entry.section.clone(), entry.key.clone());
+            let field = TextInput::new(&self.entry_value).label(&label).width(Some(210.0)).height(HEIGHT).on_edit(|s: &mut App| &mut s.entry_value);
+            let field = field.on_submit(move |s: &mut App, tx| s.act(Action::SetEntry(section.clone(), key.clone(), s.entry_value.text.to_string()), tx)).build(k);
+            row().gap(8.0).child(field).child(self.button(&icon::CHECK, t("Kaydet"), set(&self.entry_value.text)))
+        } else if entry.help.to_lowercase().contains("true or false") && ["auto", "true", "false"].contains(&entry.value.to_lowercase().as_str()) {
+            row().gap(6.0).children(["auto", "true", "false"].map(|value| pill(k, &name, value, &format!("{}: {value}", entry.key), entry.value.eq_ignore_ascii_case(value), set(value))))
+        } else {
+            let shown: String = entry.value.chars().take(28).collect();
+            self.plain_button(&shown, Action::EditEntry(name.clone(), entry.value.clone())).label(&format!("{label}: {}", entry.value))
+        };
+        option(k, &label, &entry.help, control).key(name)
     }
 
     // ---- The other tabs ----
@@ -586,6 +681,9 @@ impl App {
         let best = list.iter().take(8).map(|m| m.average).fold(1.0, f64::max);
         for (i, m) in list.iter().take(8).enumerate() {
             let mut line = tf("Ortalama {0} FPS  ·  %1 düşük {1}", &[&format!("{:.0}", m.average), &format!("{:.0}", m.low)]);
+            if m.vram > 0 {
+                line += &format!("  ·  {} VRAM", size_text(m.vram << 20));
+            }
             if let Some(older) = list.get(i + 1) {
                 line += &format!("  ·  {}", tf("öncekine göre {0}", &[&play::change(older.average, m.average)]));
             }
@@ -612,7 +710,35 @@ impl App {
         let gpu = self.details.gpu;
         let help = t("İki ekran kartlı bilgisayarlarda oyunun hangisini kullanacağını belirler. Windows'un kendi ayarıdır.");
         let gpu = self.choice(layer, t("Bu oyunun kartı"), help, &options[gpu], &options, Some(gpu), Action::Gpu);
-        vec![speed, card(k, t("Oyun açıkken"), while_open), card(k, t("Ekran kartı"), [gpu])]
+        vec![speed, self.vram_card(layer), card(k, t("Oyun açıkken"), while_open), card(k, t("Ekran kartı"), [gpu])]
+    }
+
+    fn vram_card(&self, layer: &mut Vec<El>) -> El {
+        let k = &self.kit;
+        let state = &self.details.vram;
+        let options = [t("Kapalı"), t("Akıllı (önerilen)"), t("Hafif (en çok 4096)"), t("Dengeli (en çok 2048)"), t("En fazla (en çok 1024)"), t("Aşırı (en çok 512)")].map(String::from);
+        let current = vram::LIMITS.iter().position(|l| *l == state.limit).unwrap_or(0);
+        let help = t("Akıllı, bellekte yer varken hiçbir şeye dokunmaz; dolmaya yaklaşınca yeni yüklenen büyük dokuları küçültür, oyunun ayırıp boş bıraktığı belleği de bilgisayarın belleğine (RAM, en fazla 0,7 GB) taşır. Ötekilerde bundan büyük dokuların en ayrıntılı hâline bellek ayrılmaz; yakındaki yüzeyler bulanıklaşır. Unreal Engine 5 oyunlarında Dengeli, gölgelere ve geometriye ayrılan belleği de yarıya, En fazla ve Aşırı çeyreğe indirir. Bunun için oyunu önce bir kez açmış olman gerekir. Gölgeler bozulur ya da nesneler geç belirirse bir hafifini seç.");
+        let mut rows = vec![
+            note(k, t("OptiApp'in kendi yöntemi, OptiScaler gerekmez. DirectX 11, DirectX 12 ve Vulkan oyunlarında çalışır ve yenidir: görüntü bozulursa ya da oyun açılmazsa Kapalı'yı seç. Online oyunlarda kullanma.")),
+            self.choice(layer, t("Ne kadar küçülsün"), help, &options[current], &options, Some(current), Action::Vram),
+        ];
+        match state.last {
+            _ if state.limit == 0 => {}
+            None => rows.push(note(k, t("Oyunu bir kez açınca kazancı burada görürsün. Açtığın hâlde görünmüyorsa oyun OpenGL ya da eski bir DirectX sürümü kullanıyor olabilir."))),
+            Some((0, 0)) if state.limit == vram::SMART => rows.push(note(k, t("Son oyunda bellek dolmaya yaklaşmadı, hiçbir doku küçültülmedi."))),
+            Some((saved, 0)) if state.limit == vram::SMART => rows.push(note(k, &tf("Son oyunda en çok {0} yer açıldı. Bunun için hiçbir doku küçültülmedi.", &[&size_text(saved << 20)]))),
+            Some((_, 0)) => rows.push(note(k, t("Son oyunda küçültülecek doku çıkmadı. Daha küçük bir sayı dene ya da oyunun doku kalitesini yükselt."))),
+            Some((saved, count)) => {
+                let result = tf("Son oyunda {0} doku küçültüldü, en çok {1} yer açıldı.", &[&count.to_string(), &size_text(saved << 20)]);
+                let sign = picture(&icon::CHECK, 16.0).color(colors().good);
+                rows.push(row().w_full().gap(9.0).center_y().child(sign).child(words(result, semibold(14.0), k.c.text_base)));
+            }
+        }
+        if self.details.small_pools {
+            rows.push(note(k, t("Unreal'ın gölge ve geometri belleği de küçültüldü.")));
+        }
+        card(k, t("VRAM tasarrufu"), rows)
     }
 
     fn care_page(&self, game: &Game) -> Vec<El> {
@@ -656,7 +782,8 @@ impl App {
             rows.push(note(k, &tf("{0} çökme bulundu, {1} tanesi sonuncuyla aynı türden.", &[&crashes.len().to_string(), &same.to_string()])));
         }
         if dll.is_some() {
-            rows.push(note(k, t("Emin olmak için OptiScaler'ı kaldırıp oyunun aynı yerinde tekrar dene.")));
+            rows.push(note(k, t("Emin olmak için oyunu OptiScaler'sız başlat ve aynı yerinde tekrar dene.")));
+            rows.push(buttons([Some(self.button(&icon::PLAY, t("OptiScaler'sız başlat"), Action::PlayWithout))]));
         }
         rows
     }
@@ -679,7 +806,7 @@ impl App {
             page
         } else {
             let rows = problems.iter().map(|check| {
-                let link = check.link.map_or_else(el, |(label, address)| self.plain_button(t(label), Action::OpenAddress(address)));
+                let link = check.link.map_or_else(el, |(label, address)| self.plain_button(t(label), Action::OpenAddress(address.into())));
                 option(k, &check.title, &check.text, link)
             });
             page.child(card(k, t("Bakmaya değer"), rows))
@@ -698,7 +825,7 @@ impl App {
         let mut page = body([title(k, t("Ayarlar"), t("Bütün oyunlar için geçerli."))]);
         if let Some(version) = &self.new_app {
             let label = tf("OptiApp {0} çıktı, indir", &[version]);
-            page = page.child(buttons([Some(self.primary(&icon::DOWNLOAD, &label, Action::OpenAddress("https://github.com/neffiss/OptiApp/releases/latest")))]));
+            page = page.child(buttons([Some(self.primary(&icon::DOWNLOAD, &label, Action::OpenAddress("https://github.com/neffiss/OptiApp/releases/latest".into())))]));
         }
         let english = ENGLISH.load(Ordering::Relaxed);
         let languages = [("Türkçe", false), ("English", true)].map(|(name, is_english)| pill(k, "language", name, name, english == is_english, Action::English(is_english)));
@@ -717,7 +844,7 @@ impl App {
             None if self.version_check_failed => t("Yeni sürüm kontrol edilemedi").into(),
             None => String::new(),
         };
-        let about = option(k, t("Resmî olmayan OptiScaler yöneticisi"), &latest, self.plain_button(t("GitHub sayfası"), Action::OpenAddress("https://github.com/neffiss/OptiApp")));
+        let about = option(k, t("Resmî olmayan OptiScaler yöneticisi"), &latest, self.plain_button(t("GitHub sayfası"), Action::OpenAddress("https://github.com/neffiss/OptiApp".into())));
         page.child(card(k, "", rows)).child(card(k, &format!("OptiApp {}", env!("CARGO_PKG_VERSION")), [about]))
     }
 }

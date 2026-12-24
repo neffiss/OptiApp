@@ -142,6 +142,10 @@ pub fn set_power_plan(_plan: u128) -> bool {
     false
 }
 
+pub fn video_memory(_id: u32) -> u64 {
+    0
+}
+
 pub fn run_as_admin(_program: &Path, _arguments: &str) -> io::Result<Option<u32>> {
     Err(io::ErrorKind::Unsupported.into())
 }

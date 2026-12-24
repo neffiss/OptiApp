@@ -1,6 +1,6 @@
-use crate::core::{ini as core_ini, *};
+use crate::core::{compat_list::Support, ini as core_ini, *};
 use crate::settings::{PRESETS, SETTINGS, from_code, to_code};
-use crate::{care, crash, keys, libraries, play, stores, system, version, win};
+use crate::{care, crash, keys, libraries, play, settings, stores, system, version, win};
 use crate::strings::{EN, ENGLISH, t, tf};
 use std::collections::BTreeMap;
 use std::fs;
@@ -82,7 +82,7 @@ fn unreal_game(root: &Path) -> PathBuf {
 #[test]
 fn every_text_is_translated() {
     let (mut used, mut literals) = (Vec::new(), Vec::new());
-    for source in [include_str!("main.rs"), include_str!("core.rs"), include_str!("pages.rs"), include_str!("care.rs"), include_str!("crash.rs"), include_str!("keys.rs"), include_str!("libraries.rs"), include_str!("play.rs"), include_str!("system.rs"), include_str!("tray.rs"), include_str!("widgets.rs")] {
+    for source in [include_str!("main.rs"), include_str!("core.rs"), include_str!("pages.rs"), include_str!("care.rs"), include_str!("crash.rs"), include_str!("keys.rs"), include_str!("libraries.rs"), include_str!("play.rs"), include_str!("system.rs"), include_str!("tray.rs"), include_str!("vram.rs"), include_str!("widgets.rs")] {
         for line in source.lines().filter(|l| !l.trim_start().starts_with("//")) {
             let mut rest = line;
             while let Some(start) = rest.find('"') {
@@ -147,6 +147,35 @@ fn inspects_a_game() {
     assert!(!installer::is_x64(&game.exe).unwrap());
     #[cfg(windows)]
     assert!(installer::is_x64(&win::system_dir().join("cmd.exe")).unwrap());
+}
+
+#[test]
+fn reads_the_wiki_list() {
+    let wiki = r"
+| GAME NAME | ✅/❌/➖ | DLSS | ✨ | Notes go here | [#](url) |
+| Game | Compatibility | Upscaler <br>Inputs | OptiPatcher <br>Support | Notes | Images |
+| ---- | :-----------: | :-----------------: | :---: | ----- | :----: |
+| [Dead Space (2023)](Dead-Space-(2023)) | ✅ | DLSS, FSR3.1 | ✨ | Read [this](https://x.y/a_(b)) **first**.<br>Copy to `%APPDATA%\` `Game\` _(or not)_ | [1](https://x.y) |
+| Plain™ | ❌ | | | EAC |
+| [Evil](../../../evil/repo) | ➖ | DLSS | | | |
+| Game | Compatibility | Upscaler <br>Inputs | Notes | Images |
+| [Modded](https://github.com/optiscaler/OptiScaler/wiki/Modded) | ✅ | DLSS | Requires a mod | |
+| Dead Space | ✅ | DLSS | Another one | |
+";
+    let list = compat_list::parse(wiki).unwrap();
+    let find = |name: &str| compat_list::find(&list, name).unwrap();
+    let page = |name: &str| format!("https://github.com/optiscaler/OptiScaler/wiki/{name}");
+    let game = find("DEAD SPACE (2023)");
+    assert_eq!((game.support, &*game.inputs, game.address), (Support::Yes, "DLSS, FSR3.1", page("Dead-Space-(2023)")));
+    assert_eq!(game.note, r"Read this first. Copy to %APPDATA%\Game\ (or not)");
+    assert_eq!(find("Dead Space").note, "Another one", "the exact name comes first");
+    assert_eq!((find("Plain").support, find("Plain").address), (Support::No, page("Compatibility-List")));
+    assert_eq!((find("Evil").support, find("Evil").address), (Support::OneSystem, page("Compatibility-List")), "stays in the wiki");
+    assert_eq!((find("Modded").support, find("Modded").address), (Support::WithMod, page("Modded")));
+    assert!(compat_list::find(&list, "GAME NAME").is_none() && compat_list::find(&list, "Unknown").is_none());
+    let only_year = compat_list::parse(&wiki.replace("| Dead Space |", "| Other |")).unwrap();
+    assert_eq!(compat_list::find(&only_year, "Dead Space").unwrap().name, "Dead Space (2023)");
+    assert!(compat_list::parse("404: Not Found").is_none(), "a changed page does not replace the saved copy");
 }
 
 #[test]
@@ -224,6 +253,9 @@ fn installs_updates_and_removes() {
         assert!(installer::install(&pkg, "v2", &bin, "winmm.dll").is_err(), "refuses while the game runs");
     }
     assert_eq!(snapshot(&root), installed_state, "a refused update leaves the old version intact");
+    installer::install(&pkg, &format!("v1{}", installer::PINNED), &bin, "winmm.dll").unwrap();
+    game.refresh();
+    assert!(!game.outdated() && game.badge() == "OptiScaler v1", "a chosen version stays");
     installer::install(&pkg, "v2", &bin, "winmm.dll").unwrap();
     game.refresh();
     assert!(!game.outdated() && read(bin.join("OptiScaler.ini")) == "Dxgi=false");
@@ -232,6 +264,7 @@ fn installs_updates_and_removes() {
 
     fs::create_dir_all(t.0.join("cache/v1")).unwrap();
     fs::create_dir_all(t.0.join("cache/v3.partial")).unwrap();
+    fs::create_dir_all(t.0.join("cache/chosen/v9")).unwrap();
     assert_eq!(package::cached(&t.0.join("cache")), None, "an older package is not passed off as the latest");
     package::set_latest(None);
     assert_eq!(package::cached(&t.0.join("cache")), Some(t.0.join("cache/v1")), "offline: uses the downloaded package");
@@ -261,6 +294,74 @@ fn installs_updates_and_removes() {
     for path in [r"..\..\..\Boot.exe", if cfg!(windows) { r"C:\Windows\x.dll" } else { "/etc/x.dll" }, "."] {
         put(bin.join(installer::MANIFEST), &format!("v1\nC\t\t{path}\n"));
         assert!(installer::uninstall(&bin, false).is_err() && root.join("Boot.exe").exists(), "refuses {path}");
+    }
+}
+
+#[test]
+fn notices_damage_and_starts_without() {
+    let t = Temp::new("repair");
+    let (pkg, root) = (t.0.join("package"), t.0.join("game"));
+    package(&pkg);
+    let bin = unreal_game(&root);
+    let before = snapshot(&root);
+    installer::install(&pkg, "v1", &bin, "dxgi.dll").unwrap();
+    let damaged = || installer::installed(&bin).unwrap().damaged;
+    let complete = snapshot(&root);
+    assert!(damaged().is_empty());
+
+    installer::set_aside(&bin).unwrap();
+    let dlls = |files: &BTreeMap<PathBuf, Option<Vec<u8>>>| files.iter().filter(|(p, _)| p.extension().is_some_and(|e| e == "dll")).map(|(p, c)| (p.clone(), c.clone())).collect::<Vec<_>>();
+    assert_eq!(dlls(&snapshot(&root)), dlls(&before), "the game has its own files");
+    assert!(damaged().is_empty());
+    installer::set_aside(&bin).unwrap(); // again, as after a crash
+    installer::put_back(&bin).unwrap();
+    installer::put_back(&bin).unwrap();
+    assert_eq!(snapshot(&root), complete);
+    // Stopped between the two moves of one file.
+    fs::rename(bin.join("dxgi.dll"), bin.join("dxgi.dll.optiapp-off")).unwrap();
+    installer::put_back(&bin).unwrap();
+    assert_eq!(snapshot(&root), complete);
+    installer::set_aside(&bin).unwrap();
+    installer::uninstall(&bin, false).unwrap();
+    assert_eq!(snapshot(&root), before, "removing works while the files are aside");
+
+    // The game brings new files while ours are aside: they become the backup.
+    installer::install(&pkg, "v1", &bin, "dxgi.dll").unwrap();
+    installer::set_aside(&bin).unwrap();
+    fs::write(bin.join("dxgi.dll"), "newer from the game").unwrap();
+    installer::put_back(&bin).unwrap();
+    assert!(damaged().is_empty() && read(bin.join("dxgi.dll")) == "opti");
+    installer::uninstall(&bin, false).unwrap();
+    assert_eq!(read(bin.join("dxgi.dll")), "newer from the game");
+
+    installer::install(&pkg, "v1", &bin, "dxgi.dll").unwrap();
+    fs::write(bin.join("OptiScaler.ini"), "Dxgi=false").unwrap();
+    fs::write(bin.join("dxgi.dll"), "from a game update").unwrap();
+    fs::remove_file(bin.join("D3D12_Optiscaler/D3D12Core.dll")).unwrap();
+    assert_eq!(damaged().len(), 2, "{:?}", damaged());
+    installer::install(&pkg, "v1", &bin, "dxgi.dll").unwrap();
+    assert!(damaged().is_empty() && read(bin.join("dxgi.dll")) == "opti" && read(bin.join("OptiScaler.ini")) == "Dxgi=false");
+    installer::uninstall(&bin, false).unwrap();
+    assert_eq!(read(bin.join("dxgi.dll")), "from a game update", "the game's newer file is kept");
+}
+
+#[test]
+fn lists_every_setting_and_renames_values() {
+    let t = Temp::new("entries");
+    let ini = t.0.join("OptiScaler.ini");
+    fs::write(&ini, "; ----\r\n[Upscalers]\r\n; ----\r\n; For games\r\n; xess, ffx\r\nDx12Upscaler=ffx\r\n\r\nPlain = 1\r\n[FrameGen]\r\n; true or false\r\nEnabled=true\r\nFGInput=nvngxfg\r\nFGOutput=auto\r\n").unwrap();
+    let list: Vec<_> = core_ini::entries(&t.0).into_iter().map(|e| (e.section, e.key, e.value, e.help)).collect();
+    let row = |s: &str, k: &str, v: &str, h: &str| (s.to_string(), k.to_string(), v.to_string(), h.to_string());
+    assert_eq!(list[..3], [row("Upscalers", "Dx12Upscaler", "ffx", "For games\nxess, ffx"), row("Upscalers", "Plain", "1", ""), row("FrameGen", "Enabled", "true", "true or false")]);
+
+    let fg = SETTINGS.iter().find(|s| s.label == "Kare üretimi (FG)").unwrap();
+    let shown = || fg.current(&core_ini::read(&t.0)).map(|c| fg.choices[c].0);
+    for (version, input, output) in [("v0.9.5", "nukems", "nukems"), ("nightly-20261223\tpinned", "nvngxfg", "auto"), ("v0.9.4", "nukems", "nukems"), ("v10.0.0", "nvngxfg", "auto")] {
+        put(t.0.join(installer::MANIFEST), version);
+        settings::adapt(&t.0).unwrap();
+        let now = core_ini::read(&t.0);
+        assert_eq!((now["framegen/fginput"].as_str(), now["framegen/fgoutput"].as_str()), (input, output), "{version}");
+        assert_eq!(shown(), Some("DLSS FG → FSR FG (Nukem)"), "{version}");
     }
 }
 
@@ -344,13 +445,19 @@ fn only_accepts_official_hashed_downloads() {
         serde_json::from_str(&format!(r#"{{"assets":[{{"name":"notes.txt"}},{{"name":"Opti.7z","browser_download_url":"{url}","digest":{digest}}}]}}"#)).unwrap()
     };
     let official = "https://github.com/optiscaler/OptiScaler/releases/download/v1/Opti.7z";
-    assert_eq!(package::asset(&release(official, r#""sha256:abc""#)), Some((official, "abc")));
-    assert_eq!(package::asset(&release(official, "null")), None);
-    assert_eq!(package::asset(&release("https://github.com/optiscaler/OptiScalerX/a.7z", r#""sha256:abc""#)), None);
-    for tag in ["v0.9.5", "v1.0-rc.1_x"] {
+    let repo = "optiscaler/OptiScaler";
+    assert_eq!(package::asset(&release(official, r#""sha256:abc""#), repo), Some((official, "abc")));
+    assert_eq!(package::asset(&release(official, "null"), repo), None);
+    assert_eq!(package::asset(&release("https://github.com/optiscaler/OptiScalerX/a.7z", r#""sha256:abc""#), repo), None);
+
+    let entry = |tag: &str, repo: &str, early: bool| format!(r#"{{"tag_name":"{tag}","draft":false,"prerelease":{early},"assets":[{{"name":"a.7z","browser_download_url":"https://github.com/optiscaler/{repo}/a.7z","digest":"sha256:abc"}}]}}"#);
+    let (stable, nightly) = ("OptiScaler", "OptiScaler-nightly");
+    let list = [entry("nightly", stable, true), entry("v1.0", stable, false), entry("v1.1-pre", stable, true), entry("v0.7.9", stable, false), entry("nightly-20261223", nightly, true), entry("nightly-20261222", stable, true), entry("v0.9.4", nightly, false)];
+    assert_eq!(package::parse_versions(&format!("[{}]", list.join(","))).unwrap(), ["v1.0", "nightly-20261223"]);
+    for tag in ["v0.9.5", "v1.0-rc.1_x", "nightly-20261223"] {
         assert_eq!(package::parse_release(&format!(r#"{{"tag_name":"{tag}"}}"#)).unwrap().0, tag);
     }
-    for tag in ["", "v", "1.0", r"v..\\..\\x", "v1/x"] {
+    for tag in ["", "v", "1.0", r"v..\\..\\x", "v1/x", "nightly-", "nightly-../x"] {
         assert!(package::parse_release(&format!(r#"{{"tag_name":"{tag}"}}"#)).is_err(), "{tag}");
     }
 }
@@ -582,9 +689,11 @@ fn profiles_graphics_choice_and_measurements() {
     assert_eq!(play::parse_frames(&two), Some((100.0, 100.0)), "only the busiest swap chain");
     assert!(play::parse_frames("a,b\n1,2").is_none() && play::parse_frames("").is_none());
 
-    let m = play::Measurement { time: "2026-12-23 20-00-00".into(), average: 94.3, low: 25.0, code: "OPTI1-0".into() };
+    let m = play::Measurement { time: "2026-12-23 20-00-00".into(), average: 94.3, low: 25.0, code: "OPTI1-0".into(), vram: 6985 };
     play::save_measurement(&t.0.join("fps.txt"), exe, &m).unwrap();
     assert_eq!(play::load_measurements(&t.0.join("fps.txt"), exe), [m]);
+    fs::write(t.0.join("old.txt"), format!("{}\t2026-12-23 20-00-00\t94.3\t25.0\t\r\n", exe.display())).unwrap();
+    assert_eq!(play::load_measurements(&t.0.join("old.txt"), exe)[0].vram, 0, "saved by an older version");
     assert_eq!(play::change(50.0, 100.0), "+100%");
 
     let json = |url: &str| format!(r#"{{"assets":[{{"name":"PresentMon-2.6.1-x64.exe","digest":"sha256:ab","browser_download_url":"{url}"}}]}}"#);
@@ -642,6 +751,8 @@ fn on_this_pc() {
         let patterns = care::save_patterns(&list, &g.steam_id, &g.name);
         println!("{} {patterns:?} {} files", g.name, care::save_files(&care::Places::of(g), &patterns).len());
     }
+    let most = win::processes().into_iter().map(|(id, path)| (win::video_memory(id) >> 20, path)).max();
+    println!("most VRAM {most:?} MB");
     println!("plan {:x?} new app {:?}", win::power_plan(), care::new_app_version());
 }
 
@@ -706,4 +817,92 @@ fn finds_games_on_linux() {
 fn names_the_launch_option() {
     assert_eq!(installer::launch_option("dxgi.dll", true), "WINEDLLOVERRIDES=dxgi=n,b %command%");
     assert_eq!(installer::launch_option("winmm.dll", false), "WINEDLLOVERRIDES=winmm=n,b");
+}
+
+#[test]
+fn makes_the_pools_of_unreal_games_smaller() {
+    use crate::vram::{has_small_pools, set_pools};
+    let t = Temp::new("pools");
+    let (root, local) = (t.0.join("Game"), t.0.join("Local"));
+    let config = |project: &str, system: &str| local.join(project).join("Saved").join("Config").join(system);
+    for project in ["Project", "Engine"] {
+        put(root.join(project).join("Binaries").join("Win64").join("a.exe"), "game");
+    }
+    let (new, old) = (config("Project", "Windows").join("Engine.ini"), config("Project", "WindowsNoEditor").join("Engine.ini"));
+    put(old.clone(), "[Core.System]\r\n");
+    put(config("Engine", "Windows").join("Engine.ini"), "");
+    for own in ["", "[Core.System]\r\nPaths=../../../Engine/Content\r\n", "[SystemSettings]\r\nr.Shadow.Virtual.MaxPhysicalPages = 8192\r\n[Other]\r\na=1\r\n"] {
+        put(new.clone(), own);
+        if own.is_empty() {
+            fs::remove_file(&new).unwrap(); // the usual case: only the folder is there
+        }
+        let before = snapshot(&t.0);
+        set_pools(&root, &local, 2048).unwrap();
+        assert!(has_small_pools(&root, &local) && read(new.clone()).starts_with(own));
+        assert_eq!(read(new.clone()).contains("MaxPhysicalPages=2048"), !own.contains("8192"), "the player's own value stays");
+        set_pools(&root, &local, 1024).unwrap();
+        let text = read(new.clone());
+        assert!(text.contains("StreamingPoolSize=128") && !text.contains("StreamingPoolSize=256") && text.matches("[SystemSettings]").count() <= 2);
+        put(new.clone(), &format!("{text}[Written.By.The.Game]\r\nb=2\r\n"));
+        set_pools(&root, &local, crate::vram::SMART).unwrap();
+        assert_eq!(read(new.clone()), format!("{own}[Written.By.The.Game]\r\nb=2\r\n"));
+        put(new.clone(), &text);
+        set_pools(&root, &local, 0).unwrap();
+        assert!(!has_small_pools(&root, &local));
+        assert_eq!(snapshot(&t.0), before);
+        let _ = fs::remove_file(&new);
+    }
+    for (quality, limit, has_pages) in [("0", 1024, false), ("2", 2048, false), ("2", 1024, true), ("2", 512, true), ("3", 2048, true)] {
+        put(new.with_file_name("GameUserSettings.ini"), &format!("[ScalabilityGroups]\r\nsg.ShadowQuality={quality}\r\n"));
+        set_pools(&root, &local, limit).unwrap();
+        let text = read(new.clone());
+        assert_eq!((text.contains("MaxPhysicalPages"), text.contains("StreamingPoolSize")), (has_pages, true), "shadow setting {quality}");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn puts_the_texture_layer_beside_a_game() {
+    use crate::vram;
+    use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+    let t = Temp::new("vram");
+    let dir = &t.0;
+    put(dir.join("game.exe"), "game");
+    let before = snapshot(dir);
+    vram::set(dir, 2048).unwrap();
+    assert_eq!(vram::read(dir), vram::State { limit: 2048, last: None });
+    assert_eq!(installer::occupied(dir), [("d3d12.dll", "OptiApp".to_string())]);
+    assert!(["d3d11.dll", "vulkan-1.dll"].iter().all(|name| fs::read(dir.join(name)).unwrap() == vram::LAYER));
+    put(dir.join("OptiApp-VRAM.log"), "812 40");
+    assert_eq!(vram::read(dir).last, Some((812, 40)));
+    vram::set(dir, vram::SMART).unwrap();
+    assert_eq!(vram::read(dir), vram::State { limit: vram::SMART, last: None });
+    vram::set(dir, 0).unwrap();
+    assert_eq!(snapshot(dir), before);
+
+    vram::set(dir, 2048).unwrap();
+    put(dir.join("vulkan-1.dll"), "came with a game update");
+    assert!(vram::set(dir, 1024).is_err() && vram::read(dir).limit == 2048);
+    vram::set(dir, 0).unwrap();
+    assert_eq!((read(dir.join("vulkan-1.dll")), dir.join("d3d12.dll").exists()), ("came with a game update".into(), false));
+
+    put(dir.join("d3d12.dll"), "another mod");
+    let before = snapshot(dir);
+    assert!(vram::set(dir, 2048).is_err() && vram::read(dir).limit == 0);
+    assert_eq!(snapshot(dir), before);
+
+    // Many games ask for these functions by number. The file stays loaded, so it lies outside the folder that is deleted.
+    let file = std::env::temp_dir().join("optiapp-test-vram.dll");
+    fs::write(&file, vram::LAYER).unwrap();
+    // SAFETY: the file is our own, and a number may stand in for the name.
+    unsafe {
+        let layer = LoadLibraryW(win::wide(&file).as_ptr());
+        for (number, name) in [(101, c"D3D12CreateDevice"), (102, c"D3D12GetDebugInterface"), (115, c"D3D12SerializeRootSignature"), (22, c"D3D11CreateDevice")] {
+            let by_name = GetProcAddress(layer, name.as_ptr().cast()).map(|f| f as usize);
+            assert!(by_name.is_some() && by_name == GetProcAddress(layer, number as *const u8).map(|f| f as usize), "{name:?}");
+        }
+        for name in [c"vkGetInstanceProcAddr", c"vkCreateInstance", c"vkCmdPipelineBarrier2"] {
+            assert!(GetProcAddress(layer, name.as_ptr().cast()).is_some(), "{name:?}");
+        }
+    }
 }
