@@ -806,7 +806,15 @@ impl App {
             Action::RestoreSaves(backup) => self.restore_saves(backup),
             Action::Measure => self.measure(),
             Action::OpenAddress(address) => {
-                let _ = tx.open_url(&address); // nothing to undo if it fails
+                // The window library only opens web and mail addresses, not Windows' settings.
+                if tx.open_url(&address).is_err() {
+                    let reporter = self.reporter.clone();
+                    thread::spawn(move || {
+                        if let Err(e) = win::open(&address, Path::new("")) {
+                            reporter.send(Msg::Status(e.to_string()));
+                        }
+                    });
+                }
             }
             Action::CleanShaders => self.clean_shaders(),
             Action::StayInTray(stay) => {

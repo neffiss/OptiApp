@@ -20,6 +20,8 @@ I love using OptiScaler, but installing it by hand in every game is a chore. So 
 
 "Demo Game" in the pictures is a small test program.
 
+**Fixed in 1.4.1:** the buttons on the "This PC" page that open Windows settings (display, Game Mode, graphics, storage) did nothing. They work now.
+
 **New in 1.4**
 - **VRAM saver (Windows):** OptiApp's own way to make DirectX 11, DirectX 12 and Vulkan games use less video memory. It is not based on OptiScaler and works without it. "Smart" changes nothing you can see while there is room, and steps in when the memory fills up. In the first room of Meltdown Crew on an RTX 3080, the "Strongest" setting used 1.6 GB instead of 2.5 GB. How much you gain depends on the game. [How it works and what we measured](https://github.com/neffiss/OptiApp#vram-saver)
 - **One-click setup (Windows):** suggests settings that fit your graphics card, its memory, your screen and the game. You see the list first, and one button brings your earlier settings back.
@@ -78,6 +80,8 @@ OptiScaler'ı severek kullanıyorum ama her oyuna elle kurmak çok uğraştırı
 ![Uygulamanın ayarları](https://raw.githubusercontent.com/neffiss/OptiApp/v1.4.0/docs/tr/app.png)
 
 Görüntülerdeki "Demo Game" küçük bir test programıdır.
+
+**1.4.1 ile düzelen:** Bilgisayar sayfasında Windows ayarlarını açan düğmeler (ekran, Oyun Modu, grafik, depolama) hiçbir şey yapmıyordu. Artık çalışıyorlar.
 
 **1.4 ile gelenler**
 - **VRAM tasarrufu (Windows):** DirectX 11, DirectX 12 ve Vulkan oyunlarının ekran kartı belleğini daha az kullanması için OptiApp'in kendi yöntemi. OptiScaler'a dayanmaz ve onsuz çalışır. "Akıllı", yer varken görüntüde hiçbir şeyi değiştirmez, bellek dolmaya yaklaşınca devreye girer. RTX 3080'de Meltdown Crew'un ilk odasında "En fazla" ayarı 2,5 GB yerine 1,6 GB kullandı. Kazanç oyuna göre değişir. [Nasıl çalışır, neler ölçtük](https://github.com/neffiss/OptiApp/blob/main/README.tr.md#vram-tasarrufu)
