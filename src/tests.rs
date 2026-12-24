@@ -82,7 +82,7 @@ fn unreal_game(root: &Path) -> PathBuf {
 #[test]
 fn every_text_is_translated() {
     let (mut used, mut literals) = (Vec::new(), Vec::new());
-    for source in [include_str!("main.rs"), include_str!("core.rs"), include_str!("pages.rs"), include_str!("care.rs"), include_str!("crash.rs"), include_str!("keys.rs"), include_str!("libraries.rs"), include_str!("play.rs"), include_str!("system.rs"), include_str!("tray.rs"), include_str!("vram.rs"), include_str!("widgets.rs")] {
+    for source in [include_str!("main.rs"), include_str!("core.rs"), include_str!("pages.rs"), include_str!("care.rs"), include_str!("crash.rs"), include_str!("keys.rs"), include_str!("libraries.rs"), include_str!("play.rs"), include_str!("setup.rs"), include_str!("system.rs"), include_str!("tray.rs"), include_str!("vram.rs"), include_str!("widgets.rs")] {
         for line in source.lines().filter(|l| !l.trim_start().starts_with("//")) {
             let mut rest = line;
             while let Some(start) = rest.find('"') {
@@ -717,7 +717,7 @@ fn reads_system_details() {
     #[cfg(windows)]
     {
         let own = std::env::current_exe().unwrap(); // built with the app's version information
-        assert_eq!(version::file_version(&own).map(|v| [v[0], v[1]]), Some([1, 3]));
+        assert_eq!(version::file_version(&own).map(|v| format!("{}.{}.{}", v[0], v[1], v[2])).as_deref(), Some(env!("CARGO_PKG_VERSION")));
         assert_eq!(version::original_file_name(&own).as_deref(), Some("OptiApp.exe"));
         assert!(win::processes().len() > 5);
     }
@@ -905,4 +905,68 @@ fn puts_the_texture_layer_beside_a_game() {
             assert!(GetProcAddress(layer, name.as_ptr().cast()).is_some(), "{name:?}");
         }
     }
+}
+
+#[cfg(windows)]
+#[test]
+fn one_click_setup_changes_only_what_it_lists_and_goes_back() {
+    use crate::setup::{self, Card, Plan, Vendor};
+    let card = |name: &str, vendor, memory| Card { name: name.into(), vendor, memory };
+    let wanted = |c: &Card, pixels| setup::wanted(c, pixels, &["DLSS"]).into_iter().map(|w| w.1).collect::<Vec<_>>();
+    let (full_hd, qhd, uhd) = (1920 * 1080, 2560 * 1440, 3840 * 2160);
+    let rtx = card("NVIDIA GeForce RTX 3080", Vendor::Nvidia, 10);
+    assert_eq!(wanted(&rtx, full_hd), ["DLSS"]);
+    assert_eq!(wanted(&rtx, qhd), ["DLSS", "Kalite (1.5x)", "Otomatik"]);
+    assert_eq!(wanted(&rtx, uhd), ["DLSS", "Performans (2.0x)", "Orta"]);
+    assert!(setup::wanted(&rtx, full_hd, &["FSR"]).is_empty(), "no DLSS without the game's file");
+    assert_eq!(wanted(&card("NVIDIA GeForce GTX 1060", Vendor::Nvidia, 6), full_hd)[0], "FSR 3.1 / FSR 4");
+    assert_eq!(wanted(&card("AMD Radeon RX 9070 XT", Vendor::Amd, 16), uhd), ["FSR 3.1 / FSR 4", "Dengeli (1.7x)", "Hafif"]);
+    assert_eq!(wanted(&card("Intel Arc", Vendor::Intel, 0), uhd), ["XeSS"], "unknown memory changes no quality");
+    // Every label exists, or `Plan::new` would fail for some card.
+    for pixels in [full_hd, qhd, uhd] {
+        for c in [&rtx, &card("x", Vendor::Amd, 8), &card("x", Vendor::Intel, 4)] {
+            for (label, choice) in setup::wanted(c, pixels, &["DLSS"]) {
+                assert!(SETTINGS.iter().any(|s| s.label == label && s.choices.iter().any(|c| c.0 == choice)), "{label}: {choice}");
+            }
+        }
+    }
+
+    let t = Temp::new("setup");
+    let (dir, undo_file) = (t.0.join("game"), t.0.join("data/setup.txt"));
+    fs::create_dir_all(&dir).unwrap();
+    let exe = dir.join("game.exe");
+    fs::copy(std::env::current_exe().unwrap(), &exe).unwrap();
+    let mut game = Game { root: dir.clone(), exe, upscalers: vec!["DLSS"], ..Game::default() };
+    let set_vram = |limit| crate::vram::set(&dir, limit);
+    let plan = Plan::new(&game, &rtx, qhd).unwrap();
+    assert!(plan.vram && plan.choices.is_empty() && !plan.notes().is_empty(), "without OptiScaler only the VRAM saver");
+
+    put(dir.join(installer::MANIFEST), "v0.9.5\r\n");
+    let own = "[Upscalers]\r\nDx12Upscaler=my_own\r\n[UpscaleRatio]\r\nUpscaleRatioOverrideEnabled=true\r\nUpscaleRatioOverrideValue=1.234\r\n[Sharpness]\r\nSharpness=0.4\r\nOverrideSharpness=true\r\n[CAS]\r\nEnabled=true\r\n[V-Sync]\r\nForceVsync=true\r\n";
+    put(dir.join("OptiScaler.ini"), own);
+    game.installed = installer::installed(&dir);
+    let before = core_ini::read(&dir);
+    let plan = Plan::new(&game, &rtx, qhd).unwrap();
+    assert_eq!(plan.text(&dir).lines().count(), 4);
+    plan.apply(&game, &undo_file, &set_vram).unwrap();
+    assert!(Plan::new(&game, &rtx, qhd).unwrap().is_empty(), "nothing left to suggest");
+    assert!(setup::can_undo(&undo_file, &game.exe) && crate::vram::read(&dir).limit == crate::vram::SMART);
+    core_ini::set(&dir, &[("V-Sync", "ForceVsync", "false")]).unwrap();
+    setup::undo(&game, &undo_file, &set_vram).unwrap();
+    let after = core_ini::read(&dir);
+    assert_eq!(after["v-sync/forcevsync"], "false", "a setting changed since then stays");
+    assert!(before.iter().filter(|(k, _)| *k != "v-sync/forcevsync").all(|(k, v)| after[k] == *v), "{after:?}");
+    assert!(!setup::can_undo(&undo_file, &game.exe) && crate::vram::read(&dir).limit == 0);
+
+    let failing = |limit| if limit > 0 { Err("in use".into()) } else { Ok(()) };
+    let now = snapshot(&dir);
+    assert!(Plan::new(&game, &rtx, qhd).unwrap().apply(&game, &undo_file, &failing).is_err());
+    let values = core_ini::read(&dir);
+    assert!(after.iter().all(|(k, v)| values[k] == *v) && snapshot(&dir).len() == now.len(), "a failure leaves the settings as they were");
+
+    game.anti_cheats = vec!["EasyAntiCheat".into()];
+    assert!(!Plan::new(&game, &rtx, qhd).unwrap().vram);
+    game.anti_cheats.clear();
+    put(dir.join("d3d11.dll"), "another mod");
+    assert!(!Plan::new(&game, &rtx, qhd).unwrap().vram);
 }

@@ -43,6 +43,11 @@ pub fn read(dir: &Path) -> State {
     State { limit: numbers(SETTING).first().map_or(0, |n| *n as u32), last }
 }
 
+/// A file of another mod, or of the game itself, in the place of the layer.
+pub fn blocked_by(dir: &Path) -> Option<&'static str> {
+    DLLS.into_iter().find(|name| dir.join(name).exists() && !is_ours(&dir.join(name)))
+}
+
 pub fn set(dir: &Path, limit: u32) -> Result<()> {
     let dlls = DLLS.map(|name| dir.join(name));
     if limit == 0 {
@@ -53,7 +58,7 @@ pub fn set(dir: &Path, limit: u32) -> Result<()> {
         }
         return Ok(());
     }
-    if let Some(name) = DLLS.iter().find(|name| dir.join(name).exists() && !is_ours(&dir.join(name))) {
+    if let Some(name) = blocked_by(dir) {
         return Err(tf("Oyunun klasöründeki {0} başka bir moda, OptiScaler'a ya da oyunun kendisine ait. OptiScaler'ınsa onu başka bir dosya adıyla kurup tekrar dene.", &[name]).into());
     }
     for dll in dlls.iter().filter(|dll| fs::read(dll).ok().as_deref() != Some(LAYER)) {

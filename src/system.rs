@@ -1,5 +1,8 @@
 //! Looks for things on this PC that cost performance or keep games from starting. Only reads, except for `clean_shader_cache`.
 use crate::core::Game;
+use crate::setup::Card;
+#[cfg(windows)]
+use crate::setup::Vendor;
 use crate::strings::{t, tf};
 use crate::win;
 use std::collections::BTreeMap;
@@ -56,6 +59,26 @@ pub fn driver_age(date: &str, today: i64) -> Option<i64> {
     let parts: Vec<i64> = date.split('-').filter_map(|p| p.parse().ok()).collect();
     let [month, day, year] = parts[..] else { return None };
     Some(today - days(year, month, day))
+}
+
+/// The card in use with the most memory, which is the one that games run on.
+#[cfg(windows)]
+pub fn card() -> Option<Card> {
+    let machine = RegKey::predef(HKEY_LOCAL_MACHINE);
+    let read = |key: String| {
+        let key = machine.open_subkey(key).ok()?;
+        let id = key.get_value::<String, _>("MatchingDeviceId").ok()?.to_lowercase();
+        let vendors = [("ven_10de", Vendor::Nvidia), ("ven_1002", Vendor::Amd), ("ven_8086", Vendor::Intel)];
+        let vendor = vendors.into_iter().find(|(code, _)| id.contains(code))?.1;
+        let bytes = key.get_value::<u64, _>("HardwareInformation.qwMemorySize").unwrap_or(0);
+        Some(Card { name: key.get_value("DriverDesc").unwrap_or_default(), vendor, memory: (bytes + (1 << 29)) >> 30 })
+    };
+    win::card_keys().into_iter().filter_map(read).max_by_key(|card| card.memory)
+}
+
+#[cfg(not(windows))]
+pub fn card() -> Option<Card> {
+    None // the button for it only exists on Windows
 }
 
 #[cfg(windows)]

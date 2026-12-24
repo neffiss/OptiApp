@@ -43,6 +43,7 @@ pub struct Details {
     pub gpu: usize,
     pub vram: vram::State,
     pub small_pools: bool, // of an Unreal Engine 5 game
+    pub can_undo_setup: bool,
     pub backups: Vec<String>,
     pub measurements: Vec<Measurement>,
     pub crashes: Option<std::result::Result<Vec<Crash>, String>>, // None: still looking
@@ -60,6 +61,7 @@ impl Details {
             gpu: play::gpu_choice(&game.exe),
             vram: vram::read(game.dir()),
             small_pools: vram::has_small_pools(&game.root, &local),
+            can_undo_setup: setup::can_undo(&data("setup.txt"), &game.exe),
             backups: care::backups(&care::backup_dir(&documents, &game.name)),
             measurements: play::load_measurements(&data("fps.txt"), &game.exe),
             crashes: None,
@@ -73,6 +75,11 @@ fn code_text(code: &str) -> String {
     let changed = SETTINGS.iter().zip(choices).filter_map(|(s, c)| s.choices.get(c.filter(|c| *c > 0)?).map(|c| format!("{}: {}", t(s.label), t(c.0))));
     let text = changed.collect::<Vec<_>>().join(" · ");
     if text.is_empty() { t("Varsayılan ayarlar").into() } else { text }
+}
+
+/// The choice a setting is on now.
+pub fn choice_text(setting: &Setting, values: &core::ini::Values) -> String {
+    setting.current(values).map_or_else(|| tf("Özel: {0}", &[&setting.values(values).join(", ")]), |c| t(setting.choices[c].0).into())
 }
 
 fn played_text(last: u64) -> String {
@@ -442,6 +449,13 @@ impl App {
         list
     }
 
+    fn setup_card(&self) -> El {
+        let k = &self.kit;
+        let undo = self.details.can_undo_setup.then(|| self.button(&icon::REFRESH, t("Önceki ayarlarıma dön"), Action::UndoSetup));
+        let what = t("Ekran kartına, belleğine, ekranına ve oyunun dosyalarına bakıp uygun ayarları önerir. Önce listeyi görürsün, sen onaylamadan hiçbir şey değişmez.");
+        card(k, t("Tek tuşla ayarla"), [note(k, what), buttons([Some(self.button(&icon::SLIDERS, t("Bana göre ayarla"), Action::SetUp)), undo])])
+    }
+
     /// What OptiScaler's wiki says about the game.
     fn wiki_card(&self, game: &Game) -> Option<El> {
         let k = &self.kit;
@@ -512,6 +526,7 @@ impl App {
         ];
         let list: Vec<Tile> = list.into_iter().filter(|tile| cfg!(windows) || !matches!(tile.action, Some(Action::Tab(Tab::Speed)))).collect();
         let mut parts = self.warnings(game);
+        parts.extend(cfg!(windows).then(|| self.setup_card()));
         parts.extend(self.wiki_card(game));
         parts.push(tiles(&self.kit, if width > 900.0 { 3 } else { 2 }, 96.0, list));
         parts
@@ -579,7 +594,7 @@ impl App {
         let mut rows = vec![note(k, t("Hemen kaydedilir. Oyun açıksa yeniden başlatınca geçerli olur."))];
         for setting in &SETTINGS {
             let current = setting.current(values);
-            let shown = current.map_or_else(|| tf("Özel: {0}", &[&setting.values(values).join(", ")]), |c| t(setting.choices[c].0).into());
+            let shown = choice_text(setting, values);
             let options: Vec<String> = setting.choices.iter().map(|c| t(c.0).into()).collect();
             rows.push(self.choice(layer, t(setting.label), t(setting.help), &shown, &options, current, move |i| Action::Choose(setting, i)));
         }

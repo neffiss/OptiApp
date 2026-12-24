@@ -12,6 +12,7 @@ mod libraries;
 mod pages;
 mod play;
 mod settings;
+mod setup;
 #[cfg_attr(windows, path = "stores_windows.rs")]
 #[cfg_attr(not(windows), path = "stores_linux.rs")]
 mod stores;
@@ -115,8 +116,12 @@ impl Reporter {
     }
 
     fn ask(&self, title: String, text: &'static str, yes: &'static str) -> bool {
+        self.ask_text(title, t(text).into(), yes)
+    }
+
+    fn ask_text(&self, title: String, text: String, yes: &'static str) -> bool {
         let (reply, answer) = channel();
-        self.send(Msg::Ask(Dialog { title, text: t(text).into(), yes, no: Some("Vazgeç"), reply: Some(reply) }));
+        self.send(Msg::Ask(Dialog { title, text, yes, no: Some("Vazgeç"), reply: Some(reply) }));
         answer.recv().unwrap_or(false)
     }
 
@@ -196,6 +201,8 @@ enum Action {
     Gpu(usize),
     /// One of `vram::LIMITS`.
     Vram(usize),
+    SetUp,
+    UndoSetup,
     Profile(Profile),
     BackUpSaves,
     RestoreSaves(String),
@@ -269,6 +276,15 @@ fn read_set(file: &str) -> HashSet<String> {
 /// GitHub answers only so many questions an hour, so one of the two lists may be missing.
 fn has_all_kinds(versions: &[String]) -> bool {
     ["v", package::NIGHTLY].iter().all(|kind| versions.iter().any(|v| v.starts_with(kind)))
+}
+
+/// The layer beside the game, and the pools of an Unreal Engine 5 game.
+fn set_vram(game: &Game, limit: u32) -> Result<()> {
+    vram::set(game.dir(), limit)?;
+    match win::user_folder(game.prefix.as_deref()) {
+        Some(user) => vram::set_pools(&game.root, &user.join("AppData").join("Local"), limit),
+        None => Ok(()),
+    }
 }
 
 fn toggle(set: &mut HashSet<String>, file: &str, exe: &Path) -> bool {
@@ -780,6 +796,8 @@ impl App {
                 self.run("Kaydediliyor…", move |_| play::set_gpu_choice(&exe, choice).map(|()| t("Kaydedildi.").into()));
             }
             Action::Vram(choice) => self.limit_textures(vram::LIMITS[choice]),
+            Action::SetUp => self.set_up(),
+            Action::UndoSetup => self.undo_setup(),
             Action::Profile(profile) => {
                 let exe = self.selected.clone();
                 self.run("Kaydediliyor…", move |_| play::save_profile(&data("profiles.txt"), &exe, profile).map(|()| t("Kaydedildi.").into()));
@@ -1016,11 +1034,37 @@ impl App {
             if is_new && !game.anti_cheats.is_empty() && !reporter.ask(anti_cheat, "Oyunun dosyalarını değiştirmek hesabının banlanmasına yol açabilir.", "Yine de aç") {
                 return Ok(t("VRAM tasarrufu açılmadı.").into());
             }
-            vram::set(dir, limit)?;
-            if let Some(user) = win::user_folder(game.prefix.as_deref()) {
-                vram::set_pools(&game.root, &user.join("AppData").join("Local"), limit)?;
-            }
+            set_vram(&game, limit)?;
             Ok(t(if limit > 0 { "VRAM tasarrufu açık. Oyunu yeniden başlatınca geçerli olur." } else { "VRAM tasarrufu kapatıldı, dosyaları silindi." }).into())
+        });
+    }
+
+    fn set_up(&mut self) {
+        let Some(game) = self.selected_game().cloned() else { return };
+        self.run("Ekran kartına ve oyuna bakılıyor…", move |reporter| {
+            let card = system::card().ok_or(t("NVIDIA, AMD ya da Intel ekran kartı bulunamadı."))?;
+            let screen = win::screens().into_iter().find(|s| s.is_main).ok_or(t("Ana monitör bulunamadı."))?;
+            let plan = setup::Plan::new(&game, &card, u64::from(screen.width) * u64::from(screen.height))?;
+            if plan.is_empty() {
+                return Ok([t("Değiştirilecek bir ayar yok.").into(), plan.notes()].join(" ").trim().into());
+            }
+            let memory = if card.memory > 0 { format!(" ({} GB)", card.memory) } else { String::new() };
+            let pc = format!("{}{memory}, {}x{}", card.name, screen.width, screen.height);
+            let after = t("Öteki ayarlarına dokunmam. Beğenmezsen \"Önceki ayarlarıma dön\" düğmesine bas.").to_string();
+            let text = [pc, plan.text(game.dir()), plan.notes(), after].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join("\n\n");
+            if !reporter.ask_text(tf("{0} için önerilen ayarlar", &[&game.name]), text, "Uygula") {
+                return Ok(t("Hiçbir ayar değişmedi.").into());
+            }
+            plan.apply(&game, &data("setup.txt"), &|limit| set_vram(&game, limit))?;
+            Ok(t("Önerilen ayarlar uygulandı. Oyun açıksa yeniden başlat.").into())
+        });
+    }
+
+    fn undo_setup(&mut self) {
+        let Some(game) = self.selected_game().cloned() else { return };
+        self.run("Geri yükleniyor…", move |_| {
+            setup::undo(&game, &data("setup.txt"), &|limit| set_vram(&game, limit))?;
+            Ok(t("Önceki ayarların geri geldi. Oyun açıksa yeniden başlat.").into())
         });
     }
 

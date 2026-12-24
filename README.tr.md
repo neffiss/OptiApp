@@ -1,5 +1,7 @@
 # OptiApp: Windows ve Linux için VRAM tasarrufu ve OptiScaler yöneticisi
 
+![OptiApp: one-click setup, VRAM saver, OptiScaler manager, crash analysis, FPS test and save backups](docs/banner.png)
+
 [English](README.md)
 
 OptiApp, [OptiScaler](https://github.com/optiscaler/OptiScaler) için resmî olmayan bir Windows ve Linux yöneticisidir. OptiScaler'ı oyunlarına kurar, günceller ve kaldırır; elle dosya kopyalaman gerekmez. OptiScaler; DLSS, FSR ya da XeSS destekleyen bir oyunda başka bir görüntü ölçekleyici kullanmanı sağlar, örneğin AMD ve Intel ekran kartlarında DLSS yerine FSR 4 ya da XeSS. Kare üretimi (FG) de ekleyebilir.
@@ -13,6 +15,10 @@ OptiApp'i OptiScaler ekibi yapmıyor ve desteklemiyor. OptiApp sorunlarını onl
 ![Oyunların kapaklarıyla listesi](docs/tr/library.png)
 
 ![Bir oyunun sayfası](docs/tr/game.png)
+
+![Tek tuşla ayarın önerdiği ayarlar](docs/tr/setup.png)
+
+![Bir oyunun VRAM tasarrufu](docs/tr/vram.png)
 
 ![Bir oyunun OptiScaler ayarları](docs/tr/settings.png)
 
@@ -34,6 +40,7 @@ Görüntülerdeki "Demo Game" küçük bir test programıdır.
 - Değiştirdiği her oyun dosyasını yedekler, OptiScaler'ı kaldırınca geri yükler.
 - OptiScaler menüsünü açan tuşu seçtirir; Insert tuşu olmayan klavyeler için.
 - Her oyunun başlıca OptiScaler ayarlarını oyunu açmadan değiştirir: görüntü ölçekleyici, görüntü kalitesi, DLSS modeli, kare üretimi, keskinlik, FPS sınırı, V-Sync ve FPS göstergesi. Ayarları diğer oyunlarına uygulayabilir ya da varsayılana döndürebilirsin. Diğer bütün ayarlar aramalı bir listededir.
+- **Tek tuşla ayarla (yeni, Windows):** Ekran kartına, belleğine, ana monitörüne ve oyunun dosyalarına bakıp OptiScaler ayarlarını ve VRAM tasarrufunu önerir. Bir şey değişmeden önce listeyi görürsün, tek düğmeyle önceki ayarlarına dönersin. OptiScaler ayarları için önce OptiScaler kurulu olmalı.
 - Bu ayarlar için hazır seçenekler ve arkadaşınla paylaşabileceğin kısa bir kod sunar.
 - Oyunlarını başlatır, saatin yanındaki simgeden de. Listede arayabilir, filtreleyebilir, favori seçebilir ve oyun gizleyebilirsin.
 - Yeni OptiScaler sürümü çıkınca haber verir ve ayarlarını koruyarak günceller.
@@ -54,8 +61,6 @@ OptiScaler dışında da işe yarar (bazıları [yalnızca Windows'ta](#linux)):
 **OptiScaler'ı ve VRAM tasarrufunu online oyunlarda kullanma.** Hile koruması hesabını banlayabilir. OptiApp her korumayı tespit edemez.
 
 ## VRAM tasarrufu
-
-**Henüz yayımlanan sürümde yok:** 1.3.0'da bulunmuyor, sonraki sürümle gelecek. O zamana kadar bu kaynak koddan derleyebilirsin.
 
 Oyun ekran kartındakinden fazla bellek isteyince Windows bir kısmını bilgisayarın çok daha yavaş belleğine taşır ve oyun takılmaya başlar. VRAM tasarrufu oyunun o noktaya gelmesini önlemeye çalışır. OptiScaler gerekmez, her oyun için Performans sayfasından seçilir.
 
@@ -102,7 +107,7 @@ Kaldırmak için önce OptiScaler kurduğun her oyunun OptiScaler sekmesindeki *
 
 Proton, aksi söylenmedikçe kendi dosyalarını yükler. OptiScaler'ı kurunca uygulama `WINEDLLOVERRIDES=dxgi=n,b %command%` gibi bir satır ve onu kopyalayan bir düğme gösterir. Steam'de bunu oyunun **Özellikler > Başlatma Seçenekleri** alanına yapıştır. Heroic'te oyunun ayarlarında ortam değişkeni olarak ekle.
 
-Şunlar yalnızca Windows'ta var: DLSS, FSR ve XeSS dosyalarını güncelleme, VRAM tasarrufu, FPS ölçümü, güç planı, HDR, ekran hızı, ekran kartı seçimi, Windows'un çökme kayıtları ve bilgisayar kontrolünün çoğu.
+Şunlar yalnızca Windows'ta var: DLSS, FSR ve XeSS dosyalarını güncelleme, VRAM tasarrufu, tek tuşla ayar, FPS ölçümü, güç planı, HDR, ekran hızı, ekran kartı seçimi, Windows'un çökme kayıtları ve bilgisayar kontrolünün çoğu.
 
 Uygulama verilerini `~/.local/share/OptiApp` klasöründe tutar.
 

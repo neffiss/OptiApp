@@ -1,5 +1,7 @@
 # OptiApp: VRAM saver and OptiScaler manager for Windows and Linux
 
+![OptiApp: one-click setup, VRAM saver, OptiScaler manager, crash analysis, FPS test and save backups](docs/banner.png)
+
 [Türkçe](README.tr.md)
 
 OptiApp is an unofficial Windows and Linux manager for [OptiScaler](https://github.com/optiscaler/OptiScaler). It installs, updates and removes OptiScaler in your games, so you don't have to copy files by hand. OptiScaler lets a game with DLSS, FSR or XeSS use another upscaler, for example FSR 4 or XeSS instead of DLSS on AMD and Intel graphics cards, and can add frame generation (FG).
@@ -13,6 +15,10 @@ OptiApp is not made or supported by the OptiScaler team. Please report OptiApp p
 ![Your games as a wall of covers](docs/en/library.png)
 
 ![The page of one game](docs/en/game.png)
+
+![The settings that one-click setup suggests](docs/en/setup.png)
+
+![The VRAM saver of a game](docs/en/vram.png)
 
 ![OptiScaler presets and settings of a game](docs/en/settings.png)
 
@@ -38,6 +44,7 @@ OptiApp is not made or supported by the OptiScaler team. Please report OptiApp p
 - Starts a game without OptiScaler, to see whether a problem comes from it.
 - Lets you pick the key that opens the OptiScaler menu, for keyboards without an Insert key.
 - Changes the main OptiScaler settings of each game without opening the game: upscaler, image quality, DLSS model, frame generation, sharpness, FPS limit, V-Sync and FPS display. You can apply them to your other games or reset them. All other settings are in a list you can search.
+- **One-click setup (new, Windows):** looks at your graphics card, its memory, your main screen and the game's files, and suggests OptiScaler settings and the VRAM saver. You see the list before anything changes, and one button brings your earlier settings back. OptiScaler has to be installed first for its settings.
 - Has presets for those settings, and a short code to share them with a friend.
 - Starts your games, also from the icon next to the clock. You can search and filter your games, mark favorites and hide games.
 - Works in English and Turkish.
@@ -55,8 +62,6 @@ It also helps with things that have nothing to do with OptiScaler (some of them 
 **Do not use OptiScaler or the VRAM saver in online games.** Anti-cheat software may ban your account. OptiApp cannot detect every anti-cheat.
 
 ## VRAM saver
-
-**Not in a release yet:** version 1.3.0 does not have it. It comes with the next version; until then you can build it from this source code.
 
 When a game needs more memory than the graphics card has, Windows moves parts of it to the much slower memory of the PC, and the game starts to stutter. The VRAM saver tries to keep a game from getting there. It does not need OptiScaler, and you choose it for each game on the Performance page.
 
@@ -103,7 +108,7 @@ Download `OptiApp-linux-x64.tar.gz` from the [Releases page](https://github.com/
 
 Proton loads its own files unless it is told otherwise. After installing OptiScaler, the app shows a line such as `WINEDLLOVERRIDES=dxgi=n,b %command%` with a button that copies it. In Steam, paste it into the game's **Properties > Launch Options**. In Heroic, add it as an environment variable in the game's settings.
 
-These parts only exist on Windows: updating DLSS, FSR and XeSS files, the VRAM saver, the FPS test, power plan, HDR, refresh rate, the choice of the graphics card, Windows' crash records, and most of the PC check.
+These parts only exist on Windows: updating DLSS, FSR and XeSS files, the VRAM saver, one-click setup, the FPS test, power plan, HDR, refresh rate, the choice of the graphics card, Windows' crash records, and most of the PC check.
 
 The app keeps its data in `~/.local/share/OptiApp`.
 

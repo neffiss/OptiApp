@@ -202,6 +202,22 @@ pub struct Screen {
     pub rates: Vec<u32>,
 }
 
+/// Where the registry describes each graphics card in use, below HKEY_LOCAL_MACHINE.
+pub fn card_keys() -> Vec<String> {
+    let mut keys = Vec::new();
+    for number in 0.. {
+        let mut device = DISPLAY_DEVICEW { cb: size_of::<DISPLAY_DEVICEW>() as u32, ..Default::default() };
+        // SAFETY: the structure has its size set.
+        if unsafe { EnumDisplayDevicesW(null_mut(), number, &mut device, 0) } == 0 {
+            break;
+        }
+        let end = device.DeviceKey.iter().position(|c| *c == 0).unwrap_or(device.DeviceKey.len());
+        let key = String::from_utf16_lossy(&device.DeviceKey[..end]);
+        keys.extend(key.get(r"\Registry\Machine\".len()..).map(String::from)); // Windows varies the upper and lower case
+    }
+    keys
+}
+
 fn screen_mode(device: &[u16], number: u32) -> Option<DEVMODEW> {
     let mut mode = DEVMODEW { dmSize: size_of::<DEVMODEW>() as u16, ..Default::default() };
     // SAFETY: the name is zero-terminated and the structure has its size set.

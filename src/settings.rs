@@ -6,7 +6,7 @@ pub struct Setting {
     pub label: &'static str,
     pub help: &'static str,
     /// Section, name and documented default of every line this setting writes. "auto" where the default varies.
-    keys: &'static [(&'static str, &'static str, &'static str)],
+    pub keys: &'static [(&'static str, &'static str, &'static str)],
     /// What the user sees, and the value for each key.
     pub choices: &'static [(&'static str, &'static [&'static str])],
 }
@@ -136,7 +136,7 @@ pub struct Preset {
     pub label: &'static str,
     pub help: &'static str,
     /// Label of a setting and its choice.
-    choices: &'static [(&'static str, &'static str)],
+    pub choices: &'static [(&'static str, &'static str)],
     frame_gen: bool,
 }
 

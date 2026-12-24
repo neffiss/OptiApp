@@ -1,22 +1,33 @@
+![OptiApp: one-click setup, VRAM saver, OptiScaler manager, crash analysis, FPS test and save backups](https://raw.githubusercontent.com/neffiss/OptiApp/v1.4.0/docs/banner.png)
+
 I love using OptiScaler, but installing it by hand in every game is a chore. So I designed a small app that does it for you.
 
-![Your games as a wall of covers](https://raw.githubusercontent.com/neffiss/OptiApp/098a0164733a1d9750db81835d3322663c6574e1/docs/en/library.png)
+![Your games as a wall of covers](https://raw.githubusercontent.com/neffiss/OptiApp/v1.4.0/docs/en/library.png)
 
-![The page of one game](https://raw.githubusercontent.com/neffiss/OptiApp/098a0164733a1d9750db81835d3322663c6574e1/docs/en/game.png)
+![The page of one game](https://raw.githubusercontent.com/neffiss/OptiApp/v1.4.0/docs/en/game.png)
 
-![OptiScaler presets and settings of a game](https://raw.githubusercontent.com/neffiss/OptiApp/098a0164733a1d9750db81835d3322663c6574e1/docs/en/settings.png)
+![The settings that one-click setup suggests](https://raw.githubusercontent.com/neffiss/OptiApp/v1.4.0/docs/en/setup.png)
 
-![Crash analysis](https://raw.githubusercontent.com/neffiss/OptiApp/098a0164733a1d9750db81835d3322663c6574e1/docs/en/crash.png)
+![The VRAM saver of a game](https://raw.githubusercontent.com/neffiss/OptiApp/v1.4.0/docs/en/vram.png)
 
-![PC check](https://raw.githubusercontent.com/neffiss/OptiApp/098a0164733a1d9750db81835d3322663c6574e1/docs/en/pc.png)
+![OptiScaler presets and settings of a game](https://raw.githubusercontent.com/neffiss/OptiApp/v1.4.0/docs/en/settings.png)
 
-![Settings of the app](https://raw.githubusercontent.com/neffiss/OptiApp/098a0164733a1d9750db81835d3322663c6574e1/docs/en/app.png)
+![Crash analysis](https://raw.githubusercontent.com/neffiss/OptiApp/v1.4.0/docs/en/crash.png)
+
+![PC check](https://raw.githubusercontent.com/neffiss/OptiApp/v1.4.0/docs/en/pc.png)
+
+![Settings of the app](https://raw.githubusercontent.com/neffiss/OptiApp/v1.4.0/docs/en/app.png)
 
 "Demo Game" in the pictures is a small test program.
 
-**New in 1.3**
-- **Linux support (new, please report problems):** finds your Steam games, and Epic and GOG games installed with Heroic. After installing OptiScaler it shows the launch option that Proton needs, with a button to copy it.
-- **New look, drawn with [Rune](https://github.com/anomalyco/rune):** your last played game with its artwork on top, pages in the colour of each game's cover, and smooth transitions. It uses less memory than 1.2.
+**New in 1.4**
+- **VRAM saver (Windows):** OptiApp's own way to make DirectX 11, DirectX 12 and Vulkan games use less video memory. It is not based on OptiScaler and works without it. "Smart" changes nothing you can see while there is room, and steps in when the memory fills up. In the first room of Meltdown Crew on an RTX 3080, the "Strongest" setting used 1.6 GB instead of 2.5 GB. How much you gain depends on the game. [How it works and what we measured](https://github.com/neffiss/OptiApp#vram-saver)
+- **One-click setup (Windows):** suggests settings that fit your graphics card, its memory, your screen and the game. You see the list first, and one button brings your earlier settings back.
+- **Notes from the OptiScaler wiki:** what players wrote about each game: whether it works, which option to turn on and what to watch out for.
+- **Choose the OptiScaler version:** an older stable one or an untested Nightly for a game.
+- **Repair:** notices when a game update changed or deleted OptiScaler's files, and puts them back without losing your settings.
+- **Start without OptiScaler,** to see whether a problem comes from it.
+- **All OptiScaler settings** in a list you can search.
 
 - OptiApp uses [OptiScaler](https://github.com/optiscaler/OptiScaler) and does not change it. It downloads the official files and puts them in your game's folder, so you get the same performance as with a manual install.
 - AI was used to make this app.
@@ -38,11 +49,11 @@ I love using OptiScaler, but installing it by hand in every game is a chore. So 
 **How to use:** on Windows, download and run `OptiApp.exe`. On Linux, download and extract `OptiApp-linux-x64.tar.gz` and run `OptiApp`. Choose your game and press **Install OptiScaler**. In the game, turn on DLSS, FSR or XeSS and press the menu key shown in the app.
 
 **Before you start**
-- Do not use it in online games. Anti-cheat software may ban your account.
+- Do not use OptiScaler or the VRAM saver in online games. Anti-cheat software may ban your account.
 - The app is not signed yet, so Windows may show a "Windows protected your PC" warning. It is built by GitHub from the source code in this repository.
 - **On Windows, only tested on Windows 11 (64-bit).**
-- **On Linux, only tested on a virtual Ubuntu 22.04 screen with a made-up game,** not with a real game yet. Updating DLSS files, the FPS test, power plan, HDR, refresh rate and graphics card choice only exist on Windows.
-- Version 1.0 was tested with the Black Myth: Wukong Benchmark Tool on an RTX 3080. The features added since then were tested with small test programs, not with real games yet. EA, Ubisoft and Battle.net support has not been tried with an installed game.
+- **On Linux, only tested on a virtual Ubuntu 22.04 screen with a made-up game,** not with a real game yet. Updating DLSS files, the FPS test, power plan, HDR, refresh rate and graphics card choice, the VRAM saver and one-click setup only exist on Windows.
+- Version 1.0 was tested with the Black Myth: Wukong Benchmark Tool on an RTX 3080. The VRAM saver was tried in a few single-player games on the same RTX 3080, not on AMD or Intel cards. If the picture breaks or a game does not start, choose Off. The other features added since then, one-click setup too, were tested with small test programs, not with real games yet. EA, Ubisoft and Battle.net support has not been tried with an installed game.
 
 ---
 
@@ -50,23 +61,32 @@ I love using OptiScaler, but installing it by hand in every game is a chore. So 
 
 OptiScaler'ı severek kullanıyorum ama her oyuna elle kurmak çok uğraştırıcı. Ben de bunu senin yerine yapan küçük bir uygulama tasarladım.
 
-![Oyunların kapaklarıyla listesi](https://raw.githubusercontent.com/neffiss/OptiApp/098a0164733a1d9750db81835d3322663c6574e1/docs/tr/library.png)
+![Oyunların kapaklarıyla listesi](https://raw.githubusercontent.com/neffiss/OptiApp/v1.4.0/docs/tr/library.png)
 
-![Bir oyunun sayfası](https://raw.githubusercontent.com/neffiss/OptiApp/098a0164733a1d9750db81835d3322663c6574e1/docs/tr/game.png)
+![Bir oyunun sayfası](https://raw.githubusercontent.com/neffiss/OptiApp/v1.4.0/docs/tr/game.png)
 
-![Bir oyunun OptiScaler ayarları](https://raw.githubusercontent.com/neffiss/OptiApp/098a0164733a1d9750db81835d3322663c6574e1/docs/tr/settings.png)
+![Tek tuşla ayarın önerdiği ayarlar](https://raw.githubusercontent.com/neffiss/OptiApp/v1.4.0/docs/tr/setup.png)
 
-![Çökme analizi](https://raw.githubusercontent.com/neffiss/OptiApp/098a0164733a1d9750db81835d3322663c6574e1/docs/tr/crash.png)
+![Bir oyunun VRAM tasarrufu](https://raw.githubusercontent.com/neffiss/OptiApp/v1.4.0/docs/tr/vram.png)
 
-![Bilgisayar kontrolü](https://raw.githubusercontent.com/neffiss/OptiApp/098a0164733a1d9750db81835d3322663c6574e1/docs/tr/pc.png)
+![Bir oyunun OptiScaler ayarları](https://raw.githubusercontent.com/neffiss/OptiApp/v1.4.0/docs/tr/settings.png)
 
-![Uygulamanın ayarları](https://raw.githubusercontent.com/neffiss/OptiApp/098a0164733a1d9750db81835d3322663c6574e1/docs/tr/app.png)
+![Çökme analizi](https://raw.githubusercontent.com/neffiss/OptiApp/v1.4.0/docs/tr/crash.png)
+
+![Bilgisayar kontrolü](https://raw.githubusercontent.com/neffiss/OptiApp/v1.4.0/docs/tr/pc.png)
+
+![Uygulamanın ayarları](https://raw.githubusercontent.com/neffiss/OptiApp/v1.4.0/docs/tr/app.png)
 
 Görüntülerdeki "Demo Game" küçük bir test programıdır.
 
-**1.3 ile gelenler**
-- **Linux desteği (yeni, sorunları bildir lütfen):** Steam oyunlarını ve Heroic ile kurulan Epic ve GOG oyunlarını bulur. OptiScaler'ı kurunca Proton'un istediği başlatma seçeneğini kopyalama düğmesiyle gösterir.
-- **[Rune](https://github.com/anomalyco/rune) ile çizilen yeni arayüz:** En üstte son oynadığın oyun ve görseli, her oyunun kapak renginde sayfalar ve yumuşak geçişler. 1.2'den az bellek kullanır.
+**1.4 ile gelenler**
+- **VRAM tasarrufu (Windows):** DirectX 11, DirectX 12 ve Vulkan oyunlarının ekran kartı belleğini daha az kullanması için OptiApp'in kendi yöntemi. OptiScaler'a dayanmaz ve onsuz çalışır. "Akıllı", yer varken görüntüde hiçbir şeyi değiştirmez, bellek dolmaya yaklaşınca devreye girer. RTX 3080'de Meltdown Crew'un ilk odasında "En fazla" ayarı 2,5 GB yerine 1,6 GB kullandı. Kazanç oyuna göre değişir. [Nasıl çalışır, neler ölçtük](https://github.com/neffiss/OptiApp/blob/main/README.tr.md#vram-tasarrufu)
+- **Tek tuşla ayarla (Windows):** Ekran kartına, belleğine, monitörüne ve oyuna uygun ayarları önerir. Önce listeyi görürsün, tek düğmeyle önceki ayarlarına dönersin.
+- **OptiScaler wiki notları:** Oyuncuların her oyun için yazdıkları: çalışıp çalışmadığı, hangi seçeneğin açılacağı ve nelere dikkat edileceği.
+- **OptiScaler sürümünü seçme:** Oyun için eski bir kararlı sürüm ya da denenmemiş bir Nightly.
+- **Onarma:** Oyun güncellemesi OptiScaler'ın dosyalarını değiştirir ya da silerse fark eder, ayarlarını koruyarak yerine koyar.
+- **OptiScaler'sız başlatma:** Sorunun ondan gelip gelmediğini görmen için.
+- **Bütün OptiScaler ayarları** aramalı bir listede.
 
 - OptiApp, [OptiScaler](https://github.com/optiscaler/OptiScaler) teknolojisini kullanır ve onda hiçbir değişiklik yapmaz. Resmî dosyaları indirip oyunun klasörüne koyar, yani elle kurulumla aynı performansı alırsın.
 - Yapımında yapay zekâ kullanılmıştır.
@@ -88,8 +108,8 @@ Görüntülerdeki "Demo Game" küçük bir test programıdır.
 **Kullanımı:** Windows'ta `OptiApp.exe` dosyasını indirip çalıştır. Linux'ta `OptiApp-linux-x64.tar.gz` dosyasını indir, aç ve `OptiApp`'i çalıştır. Oyununu seç ve **OptiScaler'ı kur**'a bas. Oyunda DLSS, FSR veya XeSS'i aç ve uygulamada yazan menü tuşuna bas.
 
 **Başlamadan önce**
-- Online oyunlarda kullanma. Hile koruması hesabını banlayabilir.
+- OptiScaler'ı ve VRAM tasarrufunu online oyunlarda kullanma. Hile koruması hesabını banlayabilir.
 - Uygulama henüz imzalı değil, bu yüzden Windows "Windows bilgisayarınızı korudu" uyarısı gösterebilir. Dosyayı GitHub, bu depodaki kaynak koddan derler.
 - **Windows'ta yalnızca Windows 11'de (64 bit) test edildi.**
-- **Linux'ta yalnızca sanal bir Ubuntu 22.04 ekranında, uydurma bir oyunla denendi;** henüz gerçek bir oyunla denenmedi. DLSS dosyalarını güncelleme, FPS ölçümü, güç planı, HDR, ekran hızı ve ekran kartı seçimi yalnızca Windows'ta var.
-- 1.0 sürümü Black Myth: Wukong Benchmark Tool ile RTX 3080'de denendi. Sonradan gelen özellikler gerçek oyunlarda değil, küçük test programlarıyla denendi. EA, Ubisoft ve Battle.net desteği kurulu bir oyunla denenmedi.
+- **Linux'ta yalnızca sanal bir Ubuntu 22.04 ekranında, uydurma bir oyunla denendi;** henüz gerçek bir oyunla denenmedi. DLSS dosyalarını güncelleme, FPS ölçümü, güç planı, HDR, ekran hızı, ekran kartı seçimi, VRAM tasarrufu ve tek tuşla ayar yalnızca Windows'ta var.
+- 1.0 sürümü Black Myth: Wukong Benchmark Tool ile RTX 3080'de denendi. VRAM tasarrufu aynı RTX 3080'de birkaç tek kişilik oyunda denendi, AMD ve Intel kartlarda denenmedi. Görüntü bozulur ya da oyun açılmazsa Kapalı'yı seç. Tek tuşla ayar dâhil, sonradan gelen diğer özellikler gerçek oyunlarda değil, küçük test programlarıyla denendi. EA, Ubisoft ve Battle.net desteği kurulu bir oyunla denenmedi.
